@@ -132,6 +132,10 @@ uv run python control/examples/starship_flight14/run.py
 一键配置中的环绕任务也调用相同的 Python 准备和启动逻辑。
 汽车脚本会先重新进入场景，清理残留的建造对象，再加载机器；此步骤在可选的 camera 编辑等待之前完成。
 
+**让 Agent 自己拍摄：** 建造时，Agent 可以用 `place_camera` 放置游戏内摄像机，并用
+`preview_cameras` 在不启动游戏的情况下预览每个机位的画面；运行时由控制脚本按名字切换机位。
+用法见 [control/README.md](../control/README.md#film-a-run-with-the-machines-own-cameras)。
+
 任一命令追加 `--edit-before-start --camera-bsg MyCameraMachine`，即可预载后添加 camera，
 在游戏中另存为 `MyCameraMachine`，回到终端输入 `yes` 再自动运行。
 下次去掉 `--edit-before-start`、保留 `--camera-bsg MyCameraMachine` 即可复用。

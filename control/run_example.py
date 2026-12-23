@@ -107,6 +107,8 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
     guids = {str(i): str(uuid.uuid5(uuid.NAMESPACE_URL, f"buildarena:{source_hash}:{i}"))
              for i in machine.blocks}
     rebase = {block.guid: guids[str(i)] for i, block in machine.blocks.items()}
+    rebase.update({camera.guid: str(uuid.uuid5(uuid.NAMESPACE_URL, f"buildarena:{source_hash}:camera:{camera_name}"))
+                   for camera_name, camera in machine.cameras.items()})
     for node in tree.iter():
         for key, value in list(node.attrib.items()):
             if value in rebase:

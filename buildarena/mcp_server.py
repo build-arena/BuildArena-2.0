@@ -12,6 +12,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mcp.server import FastMCP
+from mcp.server.fastmcp import Image
 
 from buildarena.build import Machine
 from buildarena.history_json import prepare_history_json
@@ -191,6 +192,37 @@ def save_machine(spawn_y: float | None = None) -> str:
     return f"Saved machine '{machine.name}' to {machine.save_dir}"
 
 
+def preview_cameras(names: list[str] | None = None) -> list:
+    """
+    See through the machine's cameras now, without starting the game.
+    Returns an image and, for each camera, how the machine is framed and which blocks are visible.
+    It shows the machine as built, standing on flat ground. In the simulation the camera follows its block.
+    Light and terrain differ from the game. Several cameras come back as one labelled sheet.
+
+    Args:
+        names (list[str] | None): Cameras to look through; leave out for all of them
+
+    Returns:
+        list: The framing report and the image, which is also saved as a PNG file
+    """
+    from buildarena.camera_preview import contact_sheet, render_views
+
+    machine = _get_specimen()
+    if not machine.cameras:
+        raise ValueError("The machine has no cameras yet; add one with place_camera.")
+    chosen = list(machine.cameras) if names is None else list(dict.fromkeys(names))
+    unknown = [name for name in chosen if name not in machine.cameras]
+    if unknown or not chosen:
+        raise ValueError(f"No such camera: {unknown}. Cameras: {', '.join(machine.cameras)}.")
+    size = (960, 540) if len(chosen) == 1 else (640, 360)
+    views = render_views(machine, [machine.cameras[name] for name in chosen], width=size[0], height=size[1])
+    folder = machine._local_machine_mirror_dir() / "cameras"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (f"{chosen[0]}.png" if len(chosen) == 1 else "all_cameras.png")
+    contact_sheet(views).save(path)
+    return ["\n".join([*(view.summary(machine) for view in views), f"Image file: {path}"]), Image(path=path)]
+
+
 def _iter_machine_operation_groups() -> dict[str, list[Callable]]:
     groups: dict[str, list[Callable]] = {}
     for attr_name in dir(Machine):
@@ -282,6 +314,10 @@ def _register_lifecycle_tools(*, config: dict) -> None:
         config=config, tool_name="save_machine"
     ):
         _register_tool(fn=save_machine)
+    if _group_enabled(config=config, group_name="camera") and _tool_enabled(
+        config=config, tool_name="preview_cameras"
+    ):
+        _register_tool(fn=preview_cameras)
 
 
 def _register_machine_operation_tools(*, config: dict) -> None:

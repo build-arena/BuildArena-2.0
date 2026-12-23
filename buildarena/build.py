@@ -15,6 +15,7 @@ import trimesh
 from trimesh.collision import CollisionManager
 from trimesh import Trimesh
 
+from .camera import CAMERA_KEYS, Camera
 from .components import Vector, Geometry, describe_spin, Orientation
 from .text_render import block_structure, machine_overview, scale_lines, section, issue
 from .utils import *
@@ -814,6 +815,7 @@ class Machine:
         
         # Record Operations
         self.blocks: Dict[str, Block] = {}
+        self.cameras: Dict[str, Camera] = {}
         self.operation_history = []
         self.full_op_history_path = os.path.join(self.save_dir, f"{self.name}_full.json")
         self.init_full_op_history()
@@ -948,6 +950,9 @@ class Machine:
                 message.append(section("Build structure", [
                     block.caption(finished=True, prefix=prefix) for block in self.blocks.values()
                 ] or ["No blocks. Use start to create the root block."]))
+                if self.cameras:
+                    message.append(section("Cameras", [
+                        camera.caption(self.blocks[camera.block_id]) for camera in self.cameras.values()]))
                 message.append("Details: get_block_details(block_id) for configuration, directions and attachable faces.")
             elif self.blocks:
                 block = next(reversed(self.blocks.values()))
@@ -1308,6 +1313,11 @@ class Machine:
             face.att_to.att_to = None
         # Update machine prompt
         remove_msg = f"You have successfully removed <ID {block.local_id}: {block.name}>."
+        lost = [name for name, camera in self.cameras.items() if camera.block_id == block.local_id]
+        for name in lost:
+            del self.cameras[name]
+        if lost:
+            remove_msg += f" Its cameras were removed with it: {', '.join(lost)}."
         
         return remove_msg
     
@@ -1602,6 +1612,117 @@ class Machine:
         return self.prompt
     
     # Collision detection
+    @operation(group="camera")
+    def place_camera(
+        self,
+        name: str,
+        block_id: Union[str, int, None] = None,
+        face: str | None = None,
+        look: List[float] | None = None,
+        mode: Literal["upright", "tracking", "first_person", "custom"] | None = None,
+        distance: float | None = None,
+        fov: float | None = None,
+        pan: float | None = None,
+        tilt: float | None = None,
+        roll: float | None = None,
+        smooth: float | None = None,
+        predict: float | None = None,
+    ):
+        """
+        Add an in-game camera, or change one that already has this name.
+        A camera is mounted on a face of a block and follows that block during the simulation. It has no
+        collision volume or mass, and the face stays free. A machine can have up to 20 cameras.
+        The camera sits `distance` units from the center of that face and looks along `look`, straight at it:
+        look=[0, 1, 0] films from the south towards the north; look=[-1, 1, -0.5] films from the south-east and above.
+        Pick a block that shows the motion you want to follow: the core for the whole machine, a booster for
+        its separation, a wheel hub's neighbour for the wheel. A camera on a spinning block spins with it.
+        After placing cameras, look through them with preview_cameras and adjust. A control script can switch
+        between them by name while the simulation runs.
+        When changing a camera, give only what changes; everything else is kept, unless you change the mode,
+        which puts distance, fov and smooth back to the defaults of the new mode.
+        Example, a chase view: place_camera(name="chase", block_id="1", face="A", look=[0, 1, -0.4], distance=25).
+
+        Args:
+            name (str): Name used to preview and switch to this camera, for example "chase"
+            block_id (Union[str, int, None]): Block to follow; required for a new camera
+            face (str | None): Face of that block, from get_block_details; required for a new camera
+            look (List[float] | None): Viewing direction [East, North, Up] at the build pose; required for a new camera
+            mode (str | None): "upright" (default) follows position and heading and keeps the horizon level;
+                "tracking" also banks and pitches with the block; "first_person" looks out from the mount point;
+                "custom" turns with the block without rolling, with its own fov and predict
+            distance (float | None): Units from the face, 0.1 to 200. Default 20, or 0.1 in first_person
+            fov (float | None): Vertical field of view in degrees, 5 to 120; small values zoom in. Only
+                first_person (default 60) and custom (default 41) have one, the others use the player's game option
+            pan (float | None): Turn the view right (negative: left), degrees, to put the subject off center
+            tilt (float | None): Turn the view up (negative: down), degrees
+            roll (float | None): Roll of the view, degrees
+            smooth (float | None): 0 follows closely, 1 lags far behind. Default 0.5, or 0 in first_person.
+                Use a low value for fast machines
+            predict (float | None): custom only, 0 to 10: aim ahead of a moving block
+
+        Returns:
+            str: Where the camera is and what it looks at
+        """
+        old = self.cameras.get(name) if isinstance(name, str) else None
+        given = {
+            "block_id": None if block_id is None else str(block_id), "face": face, "look": look, "mode": mode,
+            "distance": distance, "fov": fov, "pan": pan, "tilt": tilt, "roll": roll, "smooth": smooth, "predict": predict,
+        }
+        given = {key: value for key, value in given.items() if value is not None}
+        try:
+            if old is None:
+                missing = [key for key in ("block_id", "face", "look") if key not in given]
+                if missing:
+                    raise ValueError(f"There is no camera {name!r} yet; a new one also needs: {', '.join(missing)}.")
+                used = {camera.key for camera in self.cameras.values()}
+                key = next((key for key in CAMERA_KEYS if key not in used), None)
+                if key is None:
+                    raise ValueError(f"A machine can have at most {len(CAMERA_KEYS)} cameras.")
+                camera = Camera(name=name, key=key, **given)
+            else:
+                kept = dict(vars(old))
+                if given.get("mode", old.mode) != old.mode:
+                    kept.update(distance=None, fov=None, smooth=None)
+                camera = Camera(**{**kept, **given})
+            block = self.blocks.get(camera.block_id)
+            if block is None:
+                raise ValueError(f"Specified block {camera.block_id} not found.")
+            if isinstance(block, Connector) or camera.face not in block.faces:
+                raise ValueError(f"Block {camera.block_id} {block.name} does not have face {camera.face}.")
+            if old is None or (old.block_id, old.face) != (camera.block_id, camera.face):
+                if not block.faces[camera.face].sticky:
+                    raise ValueError(f"Face {camera.face} of block {camera.block_id} {block.name} is already occupied.")
+        except ValueError as exc:
+            self.update_prompt(pre_msg=issue("place_camera", str(exc), "Use get_block_details(block_id) for the faces, or get_machine_summary() for the cameras, and retry."))
+            self.log_failed_operation("place_camera", str(exc))
+            return self.prompt
+        self.cameras[name] = camera
+        self.update_prompt(pre_msg=f"{'Placed' if old is None else 'Changed'} {camera.caption(block)}\n"
+                                   f"Use preview_cameras(names=[\"{name}\"]) to see through it.")
+        self.record_op = True
+        return self.prompt
+
+    @operation(group="camera")
+    def remove_camera(self, name: str):
+        """
+        Remove an in-game camera.
+
+        Args:
+            name (str): Name of the camera
+
+        Returns:
+            str: Status message
+        """
+        if name not in self.cameras:
+            error_message = f"There is no camera {name!r}. Cameras: {', '.join(self.cameras) or 'none'}."
+            self.update_prompt(pre_msg=issue("remove_camera", error_message, "Use get_machine_summary() to list the cameras."))
+            self.log_failed_operation("remove_camera", error_message)
+            return self.prompt
+        del self.cameras[name]
+        self.update_prompt(pre_msg=f"Removed camera {name}.")
+        self.record_op = True
+        return self.prompt
+
     def in_collision(self):
         is_collision, collision_pairs = self.collision_manager.in_collision_internal(return_names=True)
         return is_collision, collision_pairs
@@ -1798,8 +1919,11 @@ class Machine:
         blocks_node.add(first_block.to_xml_node())
         for block in self.blocks.values():
             blocks_node.add(block.to_xml_node())
-        root.add(blocks_node)
         self.blocks[first_key] = first_block
+        # Cameras come last, so they never shift the index of a block
+        for camera in self.cameras.values():
+            blocks_node.add(camera.to_xml_node(self.blocks[camera.block_id], rotation))
+        root.add(blocks_node)
 
         return BsgDocument(root=root).render()
     

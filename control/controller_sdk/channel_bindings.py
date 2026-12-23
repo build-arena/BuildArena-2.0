@@ -24,6 +24,17 @@ def _index(value: Any, label: str) -> int:
     return value
 
 
+def bind_cameras(channels: list, *, path: Path) -> dict:
+    """Activation channel of each named camera. ControllerClient.switch_camera uses them;
+    they are not ordinary control channels."""
+    names = {
+        block["guid"].lower(): block["camera_name"]
+        for block in json.loads(path.read_text(encoding="utf-8-sig"))["blocks"] if block.get("camera_name")
+    }
+    published = {channel.block_guid.lower(): channel for channel in channels if channel.keylist_index == 0}
+    return {name: published[guid] for guid, name in names.items() if guid in published}
+
+
 def bind_channels(channels: list, *, path: Path, run_id: str) -> list:
     payload = json.loads(path.read_text(encoding="utf-8-sig"))
     if payload.get("schema") != BINDINGS_SCHEMA or payload.get("keylist_binding_version") != BINDINGS_VERSION:
@@ -51,7 +62,7 @@ def bind_channels(channels: list, *, path: Path, run_id: str) -> list:
         if not isinstance(slots, list) or not isinstance(ignored, list):
             raise ValueError("Control binding channels/ignored indices must be arrays.")
         if manual_camera and slots:
-            raise ValueError("Camera Blocks are manually controlled; regenerate bindings without camera channels.")
+            raise ValueError("Camera Blocks have no control channels (use switch_camera); regenerate the bindings.")
         ignored = {_index(i, "ignored KeyList index") for i in ignored}
         names_seen = set()
         for slot in slots:
@@ -80,7 +91,7 @@ def bind_channels(channels: list, *, path: Path, run_id: str) -> list:
         if key in found:
             raise ValueError(f"Duplicate runtime KeyList address {key}.")
         found.add(key)
-        # Cameras retain their native game keys, but expose no SDK controls.
+        # Cameras are switched by name (bind_cameras), not by control channel.
         # Match authored type and runtime GUID/local index; never ignore an
         # unknown address merely because it is absent from the catalog.
         if identity[2] or channel.keylist_index in identity[1]:

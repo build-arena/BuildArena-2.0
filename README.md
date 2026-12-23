@@ -151,6 +151,11 @@ Setup itself uses the same rocket orbit-and-return Python runner.
 The car runner re-enters the sandbox before loading the machine to clear stale
 building objects. This happens before the optional camera-editing pause.
 
+**Let the agent film the run:** while building, the agent can place in-game
+cameras with `place_camera` and look through them with `preview_cameras`, without
+starting the game. A control script then switches between them by name; see
+[control/README.md](control/README.md#film-a-run-with-the-machines-own-cameras).
+
 **Place cameras and record manually:** append `--edit-before-start` to any command.
 After the machine loads in build mode, add cameras, **Save As** the name printed
 in the terminal, then type `yes`. For an explicit save name:

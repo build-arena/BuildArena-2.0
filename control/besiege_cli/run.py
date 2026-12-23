@@ -60,6 +60,7 @@ from .manifest import (
 from .orchestrator import BesiegeOrchestrator, OrchestratorTimeoutError
 from .compat import verify_compatibility
 from .control_bindings import build_control_bindings
+from .cameras import cameras_are_last, is_camera_event, named_cameras, resolve_camera_events
 from .camera_edit import camera_path, select_camera_source, write_controller_machine
 from .paths import datacache_dir, mod_data_dir, resolve_besiege_data, resolve_channel_catalog
 from .preflight import PreflightError, expand_run_telemetry, reject_legacy_bsg
@@ -583,6 +584,19 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 1
     selection = expand_run_telemetry(args)
     prepared_bsg = run_dir / f"{bsg_path.stem}_prepared.bsg"
+    _, source_blocks, _ = parse_bsg(bsg_path, catalog_path=None)
+    if camera_info is None and cameras_are_last(source_blocks) and all(block.guid for block in source_blocks):
+        # Cameras that came with the machine: the controller sees the machine without them,
+        # as with --camera-bsg, so adding a camera never changes how a controller behaves.
+        cameras = named_cameras(source_blocks)
+        camera_guids = {block.guid for block in cameras.values()}
+        camera_original_guids = [block.guid for block in source_blocks if block.guid not in camera_guids]
+        camera_info = {
+            "cameras": list(cameras), "original_guids": camera_original_guids,
+            "added_camera_guids": sorted(camera_guids), "edit_before_start": False,
+            "live_telemetry_default": "original GUIDs only; offline recorder includes full machine",
+        }
+        log.write(f"Cameras on this machine: {', '.join(cameras)}")
     prepare_machine_bsg(
         bsg_path,
         prepared_bsg,
@@ -637,9 +651,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     if controller_kind == CONTROLLER_KIND_TIMELINE:
         timeline = read_timeline_json(controller_path)
         resolved_events = shift_timeline_events(
-            resolve_timeline_events(timeline["events"], channels),
+            resolve_timeline_events([e for e in timeline["events"] if not is_camera_event(e)], channels),
             pre_hold,
-        )
+        ) + resolve_camera_events(
+            [e for e in timeline["events"] if is_camera_event(e)], prepared_blocks, offset_seconds=pre_hold)
+        resolved_events.sort(key=lambda row: (float(row["time"]), str(row["channel_id"])))
         resolved_timeline = installed_timeline_payload(resolved_events, run_id=run_id)
         write_timeline_json(run_dir / "timeline_resolved.json", resolved_timeline)
         log.write(
@@ -666,7 +682,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     tracked_guids = list(normalize_telemetry_target_guids(args.track_guids))
     if camera_info is not None and not tracked_guids and not args.track_blocks:
         tracked_guids = camera_original_guids
-        log.write("Camera variant: live control telemetry stays on original machine GUIDs.")
+        log.write("Machine with cameras: live control telemetry stays on original machine GUIDs.")
     if args.track_blocks:
         from .machine import guids_for_block_indices
 
