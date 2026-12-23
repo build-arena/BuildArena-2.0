@@ -1507,7 +1507,7 @@ class Machine:
             item.init_collider(registry_path=item.registry_path)
         carried_ids = {item.local_id for item in carried}
         for item in self.blocks.values():
-            if isinstance(item, Connector) and carried_ids & {item.start_point.local_id, item.end_point.local_id}:
+            if isinstance(item, Connector) and carried_ids & {item.local_id, item.start_point.local_id, item.end_point.local_id}:
                 item.fit_span()
         self.refresh_colliders()
 
@@ -1521,6 +1521,8 @@ class Machine:
         Factors are absolute, not cumulative: scaling by 2 twice still gives 2, and [1, 1, 1] restores the original.
         The block grows from its mount. Its collision volume and attachable faces follow, and everything
         mounted on it moves along with its face. Blocks attached later use the new face positions.
+        Scaling changes size and reach, not strength: in game tests mass, engine thrust, wing force and balloon
+        lift stayed the same at every size. To get more thrust or lift, add blocks or raise their sliders.
         A connector takes a single factor, its thickness; both ends stay on their faces.
         If the result overlaps another block, nothing changes.
         Example, a flat plate from a cube mounted on a top face: rescale_block(block_id="2", scale=[5, 5, 0.5]).

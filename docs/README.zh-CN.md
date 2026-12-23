@@ -221,6 +221,25 @@ cd control
 uv run python -m besiege_cli --help
 ```
 
+### 缩放元件
+
+`rescale_block(block_id, scale)` 按元件自身的 X、Y、Z 轴设定尺寸，例如
+`[5, 5, 0.5]` 把方块变成平板。`attach_block_to` 安装新元件时也可以直接给
+`scale`。坐标轴随元件一起转动，Z 始终背离安装面；`get_block_details` 会说明
+每个轴对该元件的含义（推力轴、桨叶长度、滚动半径等）以及它当前的朝向。
+
+- 缩放属于元件的几何本身（[`buildarena/components.py`](../buildarena/components.py)
+  中的 `Geometry`）。碰撞体积、可粘接面、装在上面的元件、连接件端点都由它推出。
+- 粘接面等于碰撞体表面加上原始元件因 0.5 网格取整而留下的固定间隙。只有表面随
+  缩放变化，所以装上去的元件始终近到足以让游戏建立连接。真实尺寸请看
+  `solid size`：Single Wooden Block 宽 0.8，放大 5 倍是 4.0。
+- 尺寸不改变性能。游戏实测中，放大后的 Booster、Flying Block、Wing、Balloon
+  质量不变，推力或升力也与原尺寸相同。
+- 连接件只接受一个数，即粗细，两端始终留在各自的面上。
+
+如果某个工具会话不应提供缩放，用 `--tools-config` 传入一个在 `[tools]` 下写有
+`rescale_block = false` 的文件，`scale` 参数也会一并隐藏。
+
 ## 挑战产物与提交
 
 请保留以下三份必需的建造产物：

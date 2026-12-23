@@ -141,11 +141,14 @@ class RescaleTests(unittest.TestCase):
 
     def test_connector_follows_faces_and_keeps_ends_when_thickened(self):
         m, a, b, brace = self.bridge()
+        m.compute_spawn_height()
         m.rescale_block(a, [1, 1, 3])
         m.rescale_block(b, [2, 2, 1])
         for thickness in (1, 2, 0.4):
             m.rescale_block(brace, thickness)
             block = m.blocks[brace]
+            self.assertAlmostEqual(
+                block.outline.volume / np.linalg.norm(block.projection.virtual), 0.0078 * thickness ** 2, delta=1e-4)
             start, end = self.exported_ends(block)
             np.testing.assert_allclose(start, block.start_point.seat(block.geo).virtual, atol=1e-6)
             np.testing.assert_allclose(end, block.end_point.seat(block.geo).virtual, atol=1e-6)

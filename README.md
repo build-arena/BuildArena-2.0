@@ -251,6 +251,28 @@ cd control
 uv run python -m besiege_cli --help
 ```
 
+### Rescaling blocks
+
+`rescale_block(block_id, scale)` sets a block's size along its own X, Y and Z
+axes, e.g. `[5, 5, 0.5]` turns a cube into a plate. `attach_block_to` accepts the
+same `scale` for a new block. The axes turn with the block and Z points away from
+its mount; `get_block_details` names what each axis means for that block (thrust
+axis, blade length, rolling radius) and where it points now.
+
+- Scale is part of the block's geometry (`Geometry` in
+  [`buildarena/components.py`](./buildarena/components.py)). Collision volume,
+  attachable faces, mounted blocks and connector ends are all derived from it.
+- A face is the collider surface plus the fixed clearance the 0.5 grid gave the
+  original block. Only the surface scales, so mounted blocks stay close enough
+  for the game to joint them. Read real sizes from `solid size`: a Single Wooden
+  Block is 0.8 wide, so x5 gives 4.0.
+- Size does not change strength. In game tests a larger Booster, Flying Block, Wing
+  or Balloon had the same mass and the same thrust or lift as the original.
+- Connectors take one number, their thickness. Both ends stay on their faces.
+
+To run a tool session without scaling, pass a `--tools-config` file with
+`rescale_block = false` under `[tools]`; this also hides the `scale` argument.
+
 ## Challenge outputs and submission
 
 Keep all three required build artifacts:
