@@ -1,4 +1,4 @@
-"""Draw what a machine's cameras see, without starting the game.
+"""Describe and draw what a machine's cameras see, without starting the game.
 
 A small software renderer: real block meshes and textures from the game's own
 skin folder when it is available, collision shapes otherwise. It shows the
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
@@ -30,28 +30,11 @@ _CHUNK = 4_000_000
 
 @dataclass
 class View:
-    """One rendered image and what is in it."""
+    """One rendered image and the description of what is in it."""
 
     camera: "Camera"
     image: Image.Image
-    coverage: dict[str, float]          # build ID -> share of the image, visible pixels only
-    bounds: tuple[float, float, float, float] | None   # left, top, right, bottom of the machine, 0..1
-
-    def summary(self, machine: "Machine") -> str:
-        name = self.camera.name
-        if not self.coverage:
-            return f"{name}: no part of the machine is in view. Check look, distance, pan and tilt."
-        total = sum(self.coverage.values())
-        left, top, right, bottom = self.bounds
-        cut = [side for side, hit in (
-            ("left", left <= 0.002), ("top", top <= 0.002), ("right", right >= 0.998), ("bottom", bottom >= 0.998)) if hit]
-        largest = sorted(self.coverage.items(), key=lambda item: -item[1])[:6]
-        return (
-            f"{name}: the machine fills {total:.0%} of the image, across {left:.0%} to {right:.0%} of the width "
-            f"and {top:.0%} to {bottom:.0%} of the height"
-            + (f"; it reaches the {', '.join(cut)} edge" if cut else "; fully in frame")
-            + f". {len(self.coverage)} of {len(machine.blocks)} blocks visible, largest: "
-            + ", ".join(f"{key} {machine.blocks[key].name} {share:.1%}" for key, share in largest) + ".")
+    text: str
 
 
 # --- Meshes ------------------------------------------------------------------
@@ -238,65 +221,268 @@ def _scene(machine: "Machine"):
         np.concatenate([mesh[1] for mesh in meshes]), owner
 
 
-def render_views(machine: "Machine", cameras: Iterable["Camera"], *, width: int = 960, height: int = 540) -> list[View]:
-    """Render each camera at the build pose."""
-    scene = _scene(machine)
-    # The machine is spawned just above the ground, so its ground sits below the lowest point.
-    ground = -machine.compute_spawn_height()
-    return [_render(machine, scene, camera, ground, width, height) for camera in cameras]
+@dataclass
+class _Trace:
+    """What every pixel of a camera hits first."""
+
+    position: np.ndarray
+    view: np.ndarray            # columns right, up, forward
+    half: float                 # tangent of half the vertical field of view
+    width: int
+    height: int
+    owner: np.ndarray           # block index per pixel, -1 for none
+    inverse_depth: np.ndarray   # per pixel
+    hit: np.ndarray             # pixels that hit a block, then per such pixel:
+    texel: np.ndarray           # texture coordinate
+    normal: np.ndarray          # unit surface normal
+
+    def grid(self) -> np.ndarray:
+        return self.owner.reshape(self.height, self.width)
 
 
-def _render(machine, scene, camera, ground, out_width, out_height) -> View:
-    keys, textures, world, uv, owner = scene
-    width, height = out_width * SUPERSAMPLE, out_height * SUPERSAMPLE
-    position, view = camera.pose(machine.blocks[camera.block_id])
-    half = math.tan(math.radians(camera.vertical_fov) / 2.0)
-    slope_x, slope_y = np.meshgrid(
+def _pixel_slopes(half: float, width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+    return np.meshgrid(
         ((np.arange(width) + 0.5) / width * 2 - 1) * half * width / height,
         (1 - (np.arange(height) + 0.5) / height * 2) * half)
-    image = _background(position, view, slope_x, slope_y, ground).reshape(-1, 3)
 
+
+def _to_screen(points: np.ndarray, half: float, width: int, height: int) -> np.ndarray:
+    depth = points[..., 2]
+    return np.stack([
+        (points[..., 0] / depth / (half * width / height) + 1) / 2 * width,
+        (1 - points[..., 1] / depth / half) / 2 * height], axis=-1)
+
+
+def _trace(machine, scene, camera, width: int, height: int) -> _Trace:
+    _, _, world, uv, owner = scene
+    position, view = camera.pose(machine.blocks[camera.block_id])
+    half = math.tan(math.radians(camera.vertical_fov) / 2.0)
     normal = np.cross(world[:, 1] - world[:, 0], world[:, 2] - world[:, 0])
     # Like the game, skip faces that point away: a camera inside a block sees out.
-    facing = np.einsum("ij,ij->i", normal, position - world[:, 0]) > 0
-    lit = normal[facing] / np.maximum(np.linalg.norm(normal[facing], axis=1, keepdims=True), 1e-12)
-    source = np.arange(int(facing.sum()))
-    points, coords, source = _clip_near((world[facing] - position) @ view, uv[facing], source)
+    facing = np.nonzero(np.einsum("ij,ij->i", normal, position - world[:, 0]) > 0)[0]
+    points, coords, source = _clip_near((world[facing] - position) @ view, uv[facing], facing)
+    screen = _to_screen(points, half, width, height)
+    front, closest = _nearest_triangles(screen, 1.0 / points[..., 2], width, height)
+    hit = np.nonzero(front >= 0)[0]
+    tri = front[hit]
+    px, py = hit % width + 0.5, hit // width + 0.5
+    a, b, c = screen[tri, 0], screen[tri, 1], screen[tri, 2]
+    weight = np.stack([_edge(b, c, px, py), _edge(c, a, px, py), _edge(a, b, px, py)], axis=1)
+    weight = weight / weight.sum(axis=1, keepdims=True) / points[tri, :, 2] / closest[hit][:, None]
     pixel_owner = np.full(width * height, -1)
-    if len(points):
-        inverse = 1.0 / points[..., 2]
-        screen = np.stack([
-            (points[..., 0] * inverse / (half * width / height) + 1) / 2 * width,
-            (1 - points[..., 1] * inverse / half) / 2 * height], axis=-1)
-        front, closest = _nearest_triangles(screen, inverse, width, height)
-        hit = np.nonzero(front >= 0)[0]
-        tri = front[hit]
-        px, py = hit % width + 0.5, hit // width + 0.5
-        a, b, c = screen[tri, 0], screen[tri, 1], screen[tri, 2]
-        weight = np.stack([_edge(b, c, px, py), _edge(c, a, px, py), _edge(a, b, px, py)], axis=1)
-        weight = weight / weight.sum(axis=1, keepdims=True) * inverse[tri] / closest[hit][:, None]
-        texel = np.einsum("ij,ijk->ik", weight, coords[tri])
-        blocks = owner[facing][source[tri]]
-        light = 0.42 + 0.72 * np.clip(lit[source[tri]] @ _SUN, 0.0, 1.0)
-        for index in np.unique(blocks):
-            chosen = blocks == index
-            texture = textures[index]
-            rows, columns = texture.shape[:2]
-            u = np.floor(texel[chosen, 0] % 1.0 * columns).astype(int) % columns
-            v = np.floor((1.0 - texel[chosen, 1] % 1.0) * rows).astype(int) % rows
-            image[hit[chosen]] = np.clip(texture[v, u] * light[chosen, None], 0.0, 1.0)
-        pixel_owner[hit] = blocks
+    pixel_owner[hit] = owner[source[tri]]
+    hit_normal = normal[source[tri]]
+    return _Trace(
+        position, view, half, width, height, pixel_owner, closest, hit,
+        texel=np.einsum("ij,ijk->ik", weight, coords[tri]),
+        normal=hit_normal / np.maximum(np.linalg.norm(hit_normal, axis=1, keepdims=True), 1e-12))
 
-    pixels = Image.fromarray((np.clip(image, 0, 1).reshape(height, width, 3) * 255).astype(np.uint8))
-    seen, counts = np.unique(pixel_owner[pixel_owner >= 0], return_counts=True)
-    bounds = None
-    if len(seen):
-        covered = pixel_owner.reshape(height, width) >= 0
-        columns, rows = np.nonzero(covered.any(axis=0))[0], np.nonzero(covered.any(axis=1))[0]
-        bounds = (columns[0] / width, rows[0] / height, (columns[-1] + 1) / width, (rows[-1] + 1) / height)
-    return View(
-        camera=camera, image=pixels.resize((out_width, out_height), Image.Resampling.BOX),
-        coverage={keys[i]: n / pixel_owner.size for i, n in zip(seen, counts)}, bounds=bounds)
+
+def _ground(machine: "Machine") -> float:
+    # The machine is spawned just above the ground, so its ground sits below the lowest point.
+    return -machine.compute_spawn_height()
+
+
+def render_views(machine: "Machine", cameras: Iterable["Camera"], *, width: int = 960, height: int = 540) -> list[View]:
+    """Render each camera at the build pose."""
+    scene, ground = _scene(machine), _ground(machine)
+    return [View(camera, _paint(scene, _trace(machine, scene, camera, width * SUPERSAMPLE, height * SUPERSAMPLE), ground),
+                 _describe(machine, scene, camera, ground)) for camera in cameras]
+
+
+def _paint(scene, trace: _Trace, ground: float) -> Image.Image:
+    textures = scene[1]
+    slopes = _pixel_slopes(trace.half, trace.width, trace.height)
+    image = _background(trace.position, trace.view, *slopes, ground).reshape(-1, 3)
+    blocks = trace.owner[trace.hit]
+    light = 0.42 + 0.72 * np.clip(trace.normal @ _SUN, 0.0, 1.0)
+    for index in np.unique(blocks):
+        chosen = blocks == index
+        texture = textures[index]
+        rows, columns = texture.shape[:2]
+        u = np.floor(trace.texel[chosen, 0] % 1.0 * columns).astype(int) % columns
+        v = np.floor((1.0 - trace.texel[chosen, 1] % 1.0) * rows).astype(int) % rows
+        image[trace.hit[chosen]] = np.clip(texture[v, u] * light[chosen, None], 0.0, 1.0)
+    pixels = Image.fromarray((np.clip(image, 0, 1).reshape(trace.height, trace.width, 3) * 255).astype(np.uint8))
+    return pixels.resize((trace.width // SUPERSAMPLE, trace.height // SUPERSAMPLE), Image.Resampling.BOX)
+
+
+# --- In words ----------------------------------------------------------------
+
+_TEXT_SIZE = (480, 270)   # enough to tell what is in front of what
+_LISTED = 12
+
+
+def describe_views(machine: "Machine", cameras: Iterable["Camera"]) -> list[str]:
+    """What each camera sees at the build pose, in words."""
+    scene, ground = _scene(machine), _ground(machine)
+    return [_describe(machine, scene, camera, ground) for camera in cameras]
+
+
+def _box(mask: np.ndarray) -> tuple[float, float, float, float]:
+    """Left, top, right, bottom of the set pixels, as shares of the image."""
+    columns, rows = np.nonzero(mask.any(axis=0))[0], np.nonzero(mask.any(axis=1))[0]
+    height, width = mask.shape
+    return columns[0] / width, rows[0] / height, (columns[-1] + 1) / width, (rows[-1] + 1) / height
+
+
+def _span(box) -> str:
+    left, top, right, bottom = box
+    return f"x {left:.0%}-{right:.0%}, y {top:.0%}-{bottom:.0%}"
+
+
+def _sides(points: np.ndarray, half: float, aspect: float) -> list[str]:
+    """Image edges that camera-space points lie beyond."""
+    x, y, z = points.T
+    beyond = (("left", -x > half * aspect * z), ("right", x > half * aspect * z), ("top", y > half * z), ("bottom", -y > half * z))
+    return [side for side, over in beyond if over.any()]
+
+
+def _where_outside(points: np.ndarray, half: float, aspect: float) -> str:
+    if (points[:, 2] <= NEAR).all():
+        return "behind the camera"
+    x, y, z = points.mean(axis=0)
+    if z <= NEAR:
+        return "beside the camera"
+    over = {"right": x / (half * aspect * z), "left": -x / (half * aspect * z), "above": y / (half * z), "below": -y / (half * z)}
+    return "past the " + {"right": "right edge", "left": "left edge", "above": "top edge", "below": "bottom edge"}[max(over, key=over.get)]
+
+
+def _names(machine, keys: list[str]) -> str:
+    """'Wheel 3, 4; Log 7', short even for a machine of hundreds of blocks."""
+    groups: dict[str, list[str]] = {}
+    for key in keys:
+        groups.setdefault(machine.blocks[key].name, []).append(key)
+    return "; ".join(
+        f"{name} {', '.join(ids[:8])}" + (f" and {len(ids) - 8} more" if len(ids) > 8 else "") for name, ids in groups.items())
+
+
+def _frame_all(machine, camera: "Camera", world: np.ndarray, aspect: float) -> "Camera | None":
+    """The same viewing direction with distance, pan and tilt that center the whole machine at 90% of the image."""
+    block, half = machine.blocks[camera.block_id], math.tan(math.radians(camera.vertical_fov) / 2.0)
+    corners, roll = world.reshape(-1, 3), math.radians(camera.roll)
+    distance, pan, tilt = max(camera.setting("distance"), 1.0), 0.0, 0.0
+    for _ in range(40):
+        trial = replace(camera, distance=distance, pan=pan, tilt=tilt)
+        position, view = trial.pose(block)
+        x, y, z = ((corners - position) @ view).T
+        if z.min() <= NEAR:
+            distance *= 1.5
+        else:
+            x, y = x / z, y / z
+            size = max(np.ptp(x) / aspect, np.ptp(y)) / 2.0 / half
+            right, up = (x.max() + x.min()) / 2, (y.max() + y.min()) / 2
+            if abs(size - 0.9) < 0.005 and max(abs(right), abs(up)) < 0.005 * half:
+                return replace(camera, distance=round(distance, 1), pan=round(pan, 1), tilt=round(tilt, 1))
+            distance *= size / 0.9
+            pan += math.degrees(math.atan(right * math.cos(roll) + up * math.sin(roll)))
+            tilt += math.degrees(math.atan(up * math.cos(roll) - right * math.sin(roll)))
+        if not 0.1 <= distance <= 200.0 or max(abs(pan), abs(tilt)) > 90.0:
+            return None
+    return None
+
+
+def _describe(machine, scene, camera, ground: float) -> str:
+    keys, _, world, _, owner = scene
+    width, height = _TEXT_SIZE
+    aspect = width / height
+    trace = _trace(machine, scene, camera, width, height)
+    grid, half = trace.grid(), trace.half
+    points = (world - trace.position) @ trace.view
+    reach = camera.setting("distance")
+    lines = [f"View of {camera.name} as built, in image shares: x from the left edge, y from the top."]
+    if camera.mode != "first_person":
+        lines.append(f"At the mount point, {reach:g} units away, the image is {2 * half * aspect * reach:.1f} units wide and {2 * half * reach:.1f} high.")
+
+    machine_area = int((grid >= 0).sum())
+    front, barely, hidden, outside, cuts = [], [], [], {}, set()
+    for index, key in enumerate(keys):
+        mine = owner == index
+        corners = points[mine].reshape(-1, 3)
+        seen = grid == index
+        # The silhouette this block would have with nothing in front of it
+        clipped, _, _ = _clip_near(points[mine], np.zeros((int(mine.sum()), 3, 2)), np.zeros(int(mine.sum()), dtype=int))
+        alone = np.zeros(width * height, dtype=bool)
+        if len(clipped):
+            alone = _nearest_triangles(_to_screen(clipped, half, width, height), 1.0 / clipped[..., 2], width, height)[0] >= 0
+        alone = alone.reshape(height, width)
+        blockers = [keys[i] for i in _most_common(grid[alone & ~seen & (grid >= 0)])]
+        if seen.any():
+            note = []
+            lost = 1.0 - seen.sum() / max(int((alone | seen).sum()), 1)
+            if lost >= 0.1 and blockers:
+                note.append(f"{lost:.0%} hidden behind {_names(machine, blockers[:2])}")
+            # Measured on the part in front of the camera, not on corners behind it
+            cut = _sides(clipped.reshape(-1, 3), half, aspect)
+            if cut:
+                note.append(f"cut by the {' and '.join(cut)} edge")
+            depth = 1.0 / float(np.median(trace.inverse_depth.reshape(height, width)[seen]))
+            (barely if lost >= 0.95 or seen.sum() < 0.005 * machine_area else front).append((
+                int(seen.sum()), key, f"{_span(_box(seen))}, {depth:.1f} units away" + "".join(f", {n}" for n in note)))
+        elif alone.any() and blockers:
+            hidden.append((key, blockers[0]))
+        elif alone.any() or not _sides(corners, half, aspect):
+            hidden.append((key, None))   # only its inside faces the camera, or smaller than a pixel
+        else:
+            outside.setdefault(_where_outside(corners, half, aspect), []).append(key)
+        if len(clipped):
+            cuts.update(_sides(clipped.reshape(-1, 3), half, aspect))
+
+    if front or barely:
+        covered = grid >= 0
+        cut = [side for side in ("left", "right", "top", "bottom") if side in cuts]
+        lines.append(f"The machine fills {covered.mean():.0%} of the image, {_span(_box(covered))}; "
+                     + (f"it goes beyond the {', '.join(cut)} edge." if cut else "all of it is inside the frame."))
+        front.sort(key=lambda item: -item[0])
+        lines.append(f"In front ({len(front)} of {len(machine.blocks)} blocks clearly visible), largest first:")
+        shown = [row for i, row in enumerate(front) if i < _LISTED or row[1] == camera.block_id]
+        for count, key, text in shown:
+            mark = " (camera is mounted here)" if key == camera.block_id else ""
+            share = count / covered.size
+            lines.append(f"  {key} {machine.blocks[key].name}{mark}: {share:.{1 if share >= 0.01 else 2}%} of the image, {text}")
+        listed = {row[1] for row in shown}
+        rest = [row[1] for row in front if row[1] not in listed]
+        if rest:
+            lines.append(f"  Smaller: {_names(machine, rest)}")
+        if barely:
+            lines.append(f"Barely visible, almost entirely covered or tiny: {_names(machine, [row[1] for row in barely])}")
+        count, key, _ = max(front + barely)
+        if count / covered.size > 0.5:
+            lines.append(f"{key} {machine.blocks[key].name} alone takes more than half of the image and blocks the view.")
+    else:
+        lines.append("No part of the machine can be seen.")
+    behind: dict = {}
+    for key, blocker in hidden:
+        behind.setdefault(blocker, []).append(key)
+    if len(behind) > 5:   # a big machine: which blocks matters more than what hides each one
+        lines.append(f"In the view but hidden by other blocks: {_names(machine, [key for key, _ in hidden])}")
+        behind = {}
+    for blocker, group in behind.items():
+        lines.append("In the view but hidden" + (f", mostly behind {blocker} {machine.blocks[blocker].name}" if blocker else "")
+                     + f": {_names(machine, group)}")
+    for where, group in outside.items():
+        lines.append(f"Out of the frame, {where}: {_names(machine, group)}")
+    if camera.block_id not in {row[1] for row in front + barely}:
+        lines.append(f"The camera's own block, {camera.block_id} {machine.blocks[camera.block_id].name}, cannot be seen.")
+
+    slope_x, slope_y = _pixel_slopes(half, width, height)
+    down = (slope_x * trace.view[1, 0] + slope_y * trace.view[1, 1] + trace.view[1, 2]) < 0
+    floor = float((down & (grid < 0)).mean())
+    sky = float((~down & (grid < 0)).mean())
+    lines.append(f"Behind the machine: ground {floor:.0%}, sky {sky:.0%} of the image.")
+    if trace.position[1] < ground:
+        lines.append(f"The camera is {ground - trace.position[1]:.1f} units below the ground, and the game keeps cameras above it, so its view will differ. Aim more downward or shorten the distance.")
+
+    if camera.mode != "first_person":
+        fit = _frame_all(machine, camera, world, aspect)
+        if fit is not None and (abs(fit.distance / reach - 1) > 0.05 or abs(fit.pan - camera.pan) > 1 or abs(fit.tilt - camera.tilt) > 1):
+            lines.append(f"To center the whole machine at 90% of the image from this direction: distance={fit.distance:g}, pan={fit.pan:g}, tilt={fit.tilt:g}.")
+    return "\n".join(lines)
+
+
+def _most_common(values: np.ndarray) -> list[int]:
+    found, counts = np.unique(values, return_counts=True)
+    return [int(i) for i in found[np.argsort(-counts)]]
 
 
 def contact_sheet(views: list[View]) -> Image.Image:

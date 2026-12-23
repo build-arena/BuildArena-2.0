@@ -5,6 +5,7 @@ uv run python -m unittest discover -s tests
 """
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ from besiege_cli.mac_display import view_fractions
 from besiege_cli.machine import BlockInstance, parse_bsg
 from buildarena.build import Machine
 from buildarena.camera import CAMERA_KEYS, CAMERA_NAME_KEY
-from buildarena.camera_preview import render_views
+from buildarena.camera_preview import describe_views, render_views
 from buildarena.collider_loader import has_real_colliders
 from controller_sdk.action_codec import decode_action
 from controller_sdk.client import ControllerClient
@@ -152,11 +153,60 @@ class CameraBuildTests(unittest.TestCase):
         self.place("away", look=(0, 1, 0), distance=10, pan=180)
         self.place("right", look=(0, 1, -0.3), distance=10, pan=12)
         at, away, right = render_views(self.m, self.m.cameras.values(), width=160, height=90)
-        self.assertEqual(set(at.coverage), {"1"})
-        self.assertAlmostEqual((at.bounds[0] + at.bounds[2]) / 2, 0.5, delta=0.02)
-        self.assertEqual(away.coverage, {})
-        self.assertIn("no part of the machine", away.summary(self.m))
-        self.assertLess(right.bounds[2], 0.5)     # looking right puts the machine on the left
+        self.assertIn("1 Starting Block (camera is mounted here)", at.text)
+        self.assertIn("all of it is inside the frame", at.text)
+        self.assertAlmostEqual(sum(self.span(at.text)) / 2, 50, delta=2)
+        self.assertIn("No part of the machine can be seen", away.text)
+        self.assertIn("behind the camera: Starting Block 1", away.text)
+        self.assertLess(self.span(right.text)[1], 50)     # looking right puts the machine on the left
+
+    def span(self, text):
+        """Left and right end of the machine in the image, percent."""
+        return [int(v) for v in re.search(r"The machine fills .*? x (\d+)%-(\d+)%", text).groups()]
+
+    def test_text_tells_what_is_in_front_hidden_cut_and_outside(self):
+        near = self.attach((0, 0, -1), "Ballast")      # south of the core, toward the camera
+        self.place("south", look=(0, 1, 0), distance=12)
+        text = self.m.prompt                           # the reply of place_camera itself
+        self.assertRegex(text, rf"\n\s+{near} Ballast: ")
+        self.assertRegex(text, rf"mostly behind {near} Ballast: Starting Block 1|1 Starting Block .*hidden behind Ballast {near}"
+                               rf"|Barely visible.*Starting Block 1")
+        self.m.place_camera("south", look=[0, -1, 0])  # from the north the core is in front
+        self.assertRegex(self.m.prompt, r"1 Starting Block \(camera is mounted here\): ")
+        self.assertNotRegex(self.m.prompt, r"1 Starting Block [^\n]*hidden")
+        self.m.place_camera("south", look=[0, 1, 0], distance=2.5, pan=-16)
+        self.assertRegex(self.m.prompt, r"goes beyond the right\b")
+        self.assertRegex(self.m.prompt, r"cut by the right\b")
+        self.m.place_camera("south", look=[0, 1, 0.5], distance=60, pan=0)
+        self.assertIn("below the ground", self.m.prompt)
+
+    def attach(self, direction, name):
+        key = str(self.m.uid)
+        self.m.attach_block_to("1", self.face("1", direction), name)
+        self.assertIn(key, self.m.blocks, self.m.prompt)
+        return key
+
+    def test_suggested_settings_frame_the_whole_machine(self):
+        for direction in ((1, 0, 0), (0, 1, 0), (0, 0, -1)):
+            self.attach(direction, "Log")
+        for look, kwargs in (((0, 1, -0.4), {}), ((-1, 1, -0.3), {"roll": 25}), ((1, 0.2, -1), {"mode": "custom", "fov": 25})):
+            self.place("fit", look=look, distance=3, **kwargs)
+            found = re.search(r"distance=([\d.]+), pan=(-?[\d.]+), tilt=(-?\d+(?:\.\d+)?)", self.m.prompt)
+            self.assertIsNotNone(found, self.m.prompt)
+            distance, pan, tilt = map(float, found.groups())
+            self.m.place_camera("fit", distance=distance, pan=pan, tilt=tilt)
+            self.assertIn("all of it is inside the frame", self.m.prompt)
+            self.assertNotIn("To center the whole machine", self.m.prompt)
+            box = [int(v) for v in re.search(r"The machine fills .*? x (\d+)%-(\d+)%, y (\d+)%-(\d+)%", self.m.prompt).groups()]
+            self.assertAlmostEqual(max(box[1] - box[0], box[3] - box[2]), 90, delta=2)
+            self.assertAlmostEqual(box[0] + box[1], 100, delta=3)
+            self.assertAlmostEqual(box[2] + box[3], 100, delta=3)
+            self.m.remove_camera("fit")
+
+    def test_text_alone_matches_the_text_of_the_preview(self):
+        self.place()
+        cameras = list(self.m.cameras.values())
+        self.assertEqual(describe_views(self.m, cameras), [v.text for v in render_views(self.m, cameras, width=64, height=36)])
 
     def test_control_side_reads_the_names(self):
         self.place("chase")

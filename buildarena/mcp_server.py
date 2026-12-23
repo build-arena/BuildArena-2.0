@@ -192,20 +192,21 @@ def save_machine(spawn_y: float | None = None) -> str:
     return f"Saved machine '{machine.name}' to {machine.save_dir}"
 
 
-def preview_cameras(names: list[str] | None = None) -> list:
+def preview_cameras(names: list[str] | None = None, image: bool = True) -> list:
     """
     See through the machine's cameras now, without starting the game.
-    Returns an image and, for each camera, how the machine is framed and which blocks are visible.
+    Returns an image and, for each camera, the same description of the view as place_camera.
     It shows the machine as built, standing on flat ground. In the simulation the camera follows its block.
     Light and terrain differ from the game. Several cameras come back as one labelled sheet.
 
     Args:
         names (list[str] | None): Cameras to look through; leave out for all of them
+        image (bool): False returns only the descriptions, for example after changing the machine
 
     Returns:
-        list: The framing report and the image, which is also saved as a PNG file
+        list: The descriptions and the image, which is also saved as a PNG file
     """
-    from buildarena.camera_preview import contact_sheet, render_views
+    from buildarena.camera_preview import contact_sheet, describe_views, render_views
 
     machine = _get_specimen()
     if not machine.cameras:
@@ -214,13 +215,15 @@ def preview_cameras(names: list[str] | None = None) -> list:
     unknown = [name for name in chosen if name not in machine.cameras]
     if unknown or not chosen:
         raise ValueError(f"No such camera: {unknown}. Cameras: {', '.join(machine.cameras)}.")
+    if not image:
+        return ["\n\n".join(describe_views(machine, [machine.cameras[name] for name in chosen]))]
     size = (960, 540) if len(chosen) == 1 else (640, 360)
     views = render_views(machine, [machine.cameras[name] for name in chosen], width=size[0], height=size[1])
     folder = machine._local_machine_mirror_dir() / "cameras"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (f"{chosen[0]}.png" if len(chosen) == 1 else "all_cameras.png")
     contact_sheet(views).save(path)
-    return ["\n".join([*(view.summary(machine) for view in views), f"Image file: {path}"]), Image(path=path)]
+    return ["\n\n".join([*(view.text for view in views), f"Image file: {path}"]), Image(path=path)]
 
 
 def _iter_machine_operation_groups() -> dict[str, list[Callable]]:

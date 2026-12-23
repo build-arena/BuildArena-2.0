@@ -1636,8 +1636,10 @@ class Machine:
         look=[0, 1, 0] films from the south towards the north; look=[-1, 1, -0.5] films from the south-east and above.
         Pick a block that shows the motion you want to follow: the core for the whole machine, a booster for
         its separation, a wheel hub's neighbour for the wheel. A camera on a spinning block spins with it.
-        After placing cameras, look through them with preview_cameras and adjust. A control script can switch
-        between them by name while the simulation runs.
+        The reply describes the view in words: which blocks are in front and where in the image, what hides or
+        cuts them, what is out of the frame, and the settings that would frame the whole machine. Adjust with
+        that text first; use preview_cameras for the final look. A control script can switch between cameras
+        by name while the simulation runs.
         When changing a camera, give only what changes; everything else is kept, unless you change the mode,
         which puts distance, fov and smooth back to the defaults of the new mode.
         Example, a chase view: place_camera(name="chase", block_id="1", face="A", look=[0, 1, -0.4], distance=25).
@@ -1661,7 +1663,7 @@ class Machine:
             predict (float | None): custom only, 0 to 10: aim ahead of a moving block
 
         Returns:
-            str: Where the camera is and what it looks at
+            str: Where the camera is and what is in its view
         """
         old = self.cameras.get(name) if isinstance(name, str) else None
         given = {
@@ -1696,9 +1698,11 @@ class Machine:
             self.update_prompt(pre_msg=issue("place_camera", str(exc), "Use get_block_details(block_id) for the faces, or get_machine_summary() for the cameras, and retry."))
             self.log_failed_operation("place_camera", str(exc))
             return self.prompt
+        from .camera_preview import describe_views
+
         self.cameras[name] = camera
         self.update_prompt(pre_msg=f"{'Placed' if old is None else 'Changed'} {camera.caption(block)}\n"
-                                   f"Use preview_cameras(names=[\"{name}\"]) to see through it.")
+                                   + describe_views(self, [camera])[0])
         self.record_op = True
         return self.prompt
 

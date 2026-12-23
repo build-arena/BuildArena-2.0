@@ -152,8 +152,9 @@ The car runner re-enters the sandbox before loading the machine to clear stale
 building objects. This happens before the optional camera-editing pause.
 
 **Let the agent film the run:** while building, the agent can place in-game
-cameras with `place_camera` and look through them with `preview_cameras`, without
-starting the game. A control script then switches between them by name; see
+cameras with `place_camera`, without starting the game. The reply says in words what
+is in view: the blocks in front, what hides or cuts them, what is out of the frame, and
+settings that frame the whole machine. `preview_cameras` draws the view for a final check. A control script then switches between them by name; see
 [control/README.md](control/README.md#film-a-run-with-the-machines-own-cameras).
 
 **Place cameras and record manually:** append `--edit-before-start` to any command.
