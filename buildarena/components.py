@@ -130,12 +130,33 @@ class Orientation:
         return self.vec_abs.caption
         
 class Geometry:
+    """Pose, scale and size of one block.
+
+    A point ``p`` of the unscaled prefab sits at ``position + R @ (scale * p)``,
+    the transform the game applies to the Scale stored in the .bsg file. Faces,
+    colliders, offsets and descriptors all go through it, so changing ``scale``
+    is enough to move everything that belongs to the block.
+    """
     def __init__(self, vec_base: List, shape: List, root: List, scale: List | None = None):
         self.position = Vector([0, 0, 0])
         self.rotation = Orientation(vec_base=Vector(vec_base))
         self.scale = Vector(np.array([1, 1, 1])) if scale is None else Vector(scale)
-        self.shape = Vector(shape)
+        self.base_shape = Vector(shape)
         self.root = Vector(root)
+
+    @property
+    def shape(self) -> Vector:
+        """Size along the local axes, scale included"""
+        return Vector(self.base_shape.virtual * self.scale.virtual)
+
+    def stretch(self, vector: np.ndarray) -> np.ndarray:
+        """Scale a global (virtual) vector that is fixed to the block's body.
+
+        Same as ``R @ S @ R.T @ vector``, written so that unit scale is exact.
+        """
+        vector = np.asarray(vector, dtype=np.float64)
+        rot_mat = self.rotation.rot_mat
+        return vector + rot_mat @ ((self.scale.virtual - 1.0) * (rot_mat.T @ vector))
         
     @property
     def caption(self):
@@ -152,6 +173,7 @@ class Face:
         local_id: int,
         name: str,
         role: str = "unknown",
+        clearance: float = 0.0,
     ):
         """Storage face info:
             - color, for machine state prompting
@@ -160,6 +182,8 @@ class Face:
             - block geometry, for position calculation
             - center, absolute global center position of the face
             - normal, normal orientation of the face
+            - clearance, how far the face lies outside the collider surface along
+              its normal at unit scale (faces are snapped to the 0.5 grid)
         """
         self.color = color
         self.rel_pos = Vector(rel_pos)
@@ -171,6 +195,7 @@ class Face:
         self.local_id = local_id
         self.name = name
         self.role = role
+        self.clearance = float(clearance)
         
     def update_block_geo(self, block_geo: Geometry):
         """Update the block geometry"""
@@ -187,8 +212,23 @@ class Face:
     
     @property
     def center(self) -> Vector:
-        center = Vector(self.block_geo.rotation.rot_mat @ (self.rel_pos.virtual * self.block_geo.shape.virtual) + self.block_geo.position.virtual)
-        return center
+        # The collider surface scales with the block. The clearance does not, so
+        # a neighbour stays within reach of the surface it is jointed to.
+        geo = self.block_geo
+        clearance = self.clearance * self.face_normal.virtual * (1.0 - geo.scale.virtual)
+        local = self.rel_pos.virtual * geo.shape.virtual + clearance
+        return Vector(geo.rotation.rot_mat @ local + geo.position.virtual)
+
+    def seat(self, geo: Geometry) -> Vector:
+        """Where the origin of a block with geometry ``geo`` sits on this face.
+
+        This is the face center, except for shrunk blocks: their joint trigger
+        shrinks with them, so the clearance they bridge shrinks as well.
+        """
+        reach = min(1.0, float(np.max(geo.scale.virtual)))
+        if reach == 1.0 or self.clearance <= 0.0:
+            return self.center
+        return Vector(self.center.virtual - (1.0 - reach) * self.clearance * self.normal.vec_abs.virtual)
     
     @property
     def normal(self) -> Orientation:

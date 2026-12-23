@@ -237,12 +237,15 @@ def _gather_machine_operations(*, config: dict):
     return ordered_ops
 
 
-def _machine_operation_proxy(*, operation_name: str, operation_fn: Callable) -> Callable:
+def _machine_operation_proxy(
+    *, operation_name: str, operation_fn: Callable, hidden: frozenset[str] = frozenset()
+) -> Callable:
+    """Wrap a Machine operation as a tool, without the parameters named in ``hidden``."""
     signature = inspect.signature(operation_fn)
     parameters = [
         parameter
         for name, parameter in signature.parameters.items()
-        if name != "self"
+        if name != "self" and name not in hidden
     ]
     proxy_signature = inspect.Signature(
         parameters=parameters,
@@ -255,7 +258,10 @@ def _machine_operation_proxy(*, operation_name: str, operation_fn: Callable) -> 
         return operation(**kwargs)
 
     proxy.__name__ = operation_name
-    proxy.__doc__ = operation_fn.__doc__
+    proxy.__doc__ = "\n".join(
+        line for line in (operation_fn.__doc__ or "").splitlines()
+        if not line.strip().startswith(tuple(f"{name} (" for name in hidden))
+    ) if hidden else operation_fn.__doc__
     proxy.__signature__ = proxy_signature
     return proxy
 
@@ -280,8 +286,10 @@ def _register_lifecycle_tools(*, config: dict) -> None:
 
 def _register_machine_operation_tools(*, config: dict) -> None:
     """Bulk-register Machine operation proxies onto the FastMCP server."""
+    # Turning rescale_block off turns scaling off everywhere, attach_block_to included.
+    hidden = frozenset() if _tool_enabled(config=config, tool_name="rescale_block") else frozenset({"scale"})
     for fn in _gather_machine_operations(config=config):
-        proxy = _machine_operation_proxy(operation_name=fn.__name__, operation_fn=fn)
+        proxy = _machine_operation_proxy(operation_name=fn.__name__, operation_fn=fn, hidden=hidden)
         _register_tool(fn=proxy)
 
 

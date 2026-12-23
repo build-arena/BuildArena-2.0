@@ -46,13 +46,13 @@ def descriptor(self: Block) -> str:
     n_unit = n_virtual / n_norm
     rot_mat = np.asarray(self.geo.rotation.rot_mat, dtype=np.float64)
     u_long, v_wide = _plate_axes_on_plane(rot_mat=rot_mat, n_unit=n_unit)
-    center_virtual = np.asarray(self.start_point.center.virtual, dtype=np.float64).reshape(3)
+    center_virtual = np.asarray(self.mount_point.virtual, dtype=np.float64).reshape(3)
 
     corner_strings: list[str] = []
     for du, dv in product([-1, 1], [-1, 1]):
-        corner_virtual = center_virtual + du * half_long * u_long + dv * half_wide * v_wide
+        corner_virtual = center_virtual + self.geo.stretch(du * half_long * u_long + dv * half_wide * v_wide)
         corner_real = Vector(vector=corner_virtual).real
         corner_strings.append(format_float_array(arr=corner_real, precision=2))
 
     joined = "; ".join(corner_strings)
-    return f"Coverage on attach face (2x1, four corner coordinates): {joined}."
+    return f"Coverage on attach face ({2 * half_long * self.geo.scale.virtual[0]:g}x{2 * half_wide * self.geo.scale.virtual[1]:g}, four corner coordinates): {joined}."

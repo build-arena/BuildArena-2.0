@@ -34,9 +34,25 @@ def block_structure(block, *, prefix=None):
     lines.append(f"  Position (build [East, North, Up]): {block.center_pos.coordinates}")
     lines.append(f"  Facing (build compass): {block.geo.rotation.caption}")
     lines.append(f"  Configuration (build): flipped={block.flipped}; telemetry_target={block.tracking}")
+    if any(factor != 1 for factor in block.geo.scale.virtual):
+        lines.append(f"  Scale (local [X, Y, Z]): {display(block.geo.scale.virtual)}")
     if block.note:
         lines.append(f"  Note: {block.note}")
     return "\n".join(lines)
+
+
+def scale_lines(block):
+    """One line per local axis: what it means, its factor, solid size and heading."""
+    factors = block.geo.scale.virtual
+    if block.type == "connection":
+        return [f"Thickness: x{display(float(factors[0]))}; the length follows the two faces"]
+    size = block.solid_size
+    rot_mat = block.geo.rotation.rot_mat.round(9) + 0.0
+    return [
+        f"{axis} ({meaning}): x{display(float(factors[i]))}, solid size {size[i]:.2f}, "
+        f"along {type(block.geo.position)(rot_mat[:, i]).caption}"
+        for i, (axis, meaning) in enumerate(zip("XYZ", block.scale_axes))
+    ]
 
 
 def machine_overview(machine):

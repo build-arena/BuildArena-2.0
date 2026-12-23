@@ -935,15 +935,18 @@ def _try_load_skin_mesh(
 def _snap_and_dedupe_faces(
     *,
     faces: list[tuple[np.ndarray, np.ndarray]],
-) -> list[tuple[np.ndarray, np.ndarray]]:
+) -> list[tuple[np.ndarray, np.ndarray, float]]:
     """Snap face centers to the half-grid and drop duplicates.
+
+    Returns (center, normal, clearance). The clearance is how far snapping moved
+    the face out of the AddPoint surface, along the face normal.
 
     Two faces are considered duplicates when the snapped center coincides
     and the normals point in the same direction (after rounding for
     numerical stability).  Normals are not snapped because face filters
     upstream already enforce axis-alignment.
     """
-    deduped: list[tuple[np.ndarray, np.ndarray]] = []
+    deduped: list[tuple[np.ndarray, np.ndarray, float]] = []
     seen: set[tuple[tuple[float, float, float], tuple[float, float, float]]] = set()
     for fc, fn in faces:
         snapped_fc = _snap_vector_to_half(vector=fc)
@@ -955,7 +958,7 @@ def _snap_and_dedupe_faces(
         if key in seen:
             continue
         seen.add(key)
-        deduped.append((snapped_fc, fn))
+        deduped.append((snapped_fc, fn, float(np.dot(snapped_fc - fc, fn))))
     return deduped
 
 
@@ -1135,12 +1138,13 @@ def _infer_faces_for_role(
 
         snapped_faces = _snap_and_dedupe_faces(faces=external_faces)
         faces: dict[str, dict[str, list[float] | str]] = {}
-        for idx, (fc, fn) in enumerate(snapped_faces):
+        for idx, (fc, fn, clearance) in enumerate(snapped_faces):
             rel_pos = (fc / safe_shape).tolist()
             faces[f"f{idx}"] = {
                 "rel_pos": [float(v) for v in rel_pos],
                 "normal": [float(v) for v in fn.tolist()],
                 "role": "addpoint",
+                "clearance": clearance,
             }
         return faces if len(faces) > 0 else None
 
@@ -1151,7 +1155,7 @@ def _infer_faces_for_role(
     snapped_faces = _snap_and_dedupe_faces(faces=raw_faces)
 
     faces = {}
-    for idx, (fc, fn) in enumerate(snapped_faces):
+    for idx, (fc, fn, _clearance) in enumerate(snapped_faces):
         rel_pos = (fc / safe_shape).tolist()
         faces[f"f{idx}"] = {
             "rel_pos": [float(v) for v in rel_pos],
@@ -1287,9 +1291,10 @@ def _apply_dump_transform(
     scaled_center: np.ndarray,
     local_position: list[float],
     local_rotation: list[float],
+    block_scale: np.ndarray,
 ) -> trimesh.Trimesh:
     rot_mat = _rotation_matrix_from_wxyz(local_rotation=local_rotation)
-    offset = rot_mat @ scaled_center + np.asarray(local_position, dtype=np.float64)
+    offset = block_scale * (rot_mat @ scaled_center + np.asarray(local_position, dtype=np.float64))
     transform = np.eye(4, dtype=np.float64)
     transform[:3, :3] = rot_mat
     transform[:3, 3] = offset
@@ -1297,32 +1302,46 @@ def _apply_dump_transform(
     return mesh
 
 
-def _build_collider_from_dump(*, collider: dict[str, Any]) -> trimesh.Trimesh | None:
+def _build_collider_from_dump(
+    *,
+    collider: dict[str, Any],
+    block_scale: np.ndarray | None = None,
+) -> trimesh.Trimesh | None:
+    """Build one collider in the block frame, sized the way Unity sizes it.
+
+    The center goes through the full transform. The size uses the lossy scale,
+    which is the block scale as seen along the collider's own axes.
+    """
+    block_scale = np.ones(3) if block_scale is None else np.asarray(block_scale, dtype=np.float64)
     ctype = collider.get("type", "")
     local_position = collider.get("local_position", [0, 0, 0])
     local_rotation = collider.get("local_rotation", [1, 0, 0, 0])
     local_scale = np.asarray(collider.get("local_scale", [1, 1, 1]), dtype=np.float64)
     center = np.asarray(collider.get("center", [0, 0, 0]), dtype=np.float64)
+    child_rot = _rotation_matrix_from_wxyz(local_rotation=local_rotation)
+    lossy_scale = local_scale * (1.0 + (child_rot ** 2).T @ (block_scale - 1.0))
 
     if ctype == "box":
         size = np.asarray(collider["size"], dtype=np.float64)
-        mesh = trimesh.creation.box(extents=size * local_scale)
+        mesh = trimesh.creation.box(extents=size * lossy_scale)
         return _apply_dump_transform(
             mesh=mesh,
             scaled_center=center * local_scale,
             local_position=local_position,
             local_rotation=local_rotation,
+            block_scale=block_scale,
         )
 
     if ctype == "sphere":
         radius = float(collider["radius"])
-        effective_radius = radius * float(np.max(local_scale))
+        effective_radius = radius * float(np.max(lossy_scale))
         mesh = trimesh.creation.icosphere(radius=effective_radius, subdivisions=2)
         return _apply_dump_transform(
             mesh=mesh,
             scaled_center=center * local_scale,
             local_position=local_position,
             local_rotation=local_rotation,
+            block_scale=block_scale,
         )
 
     if ctype == "capsule":
@@ -1330,8 +1349,8 @@ def _build_collider_from_dump(*, collider: dict[str, Any]) -> trimesh.Trimesh | 
         radius = float(collider["radius"])
         height = float(collider["height"])
 
-        dir_scale = float(local_scale[direction])
-        perp_scale = float(np.max(np.delete(local_scale, direction)))
+        dir_scale = float(lossy_scale[direction])
+        perp_scale = float(np.max(np.delete(lossy_scale, direction)))
         effective_height = height * dir_scale
         effective_radius = radius * perp_scale
 
@@ -1352,13 +1371,20 @@ def _build_collider_from_dump(*, collider: dict[str, Any]) -> trimesh.Trimesh | 
             scaled_center=center * local_scale,
             local_position=local_position,
             local_rotation=local_rotation,
+            block_scale=block_scale,
         )
 
     return None
 
 
-def build_collider_mesh(*, block_id: int, solid_only: bool = True, dump_path: Path | None = None) -> trimesh.Trimesh | None:
-    """Build a combined trimesh for all colliders of a block."""
+def build_collider_mesh(
+    *,
+    block_id: int,
+    solid_only: bool = True,
+    dump_path: Path | None = None,
+    block_scale: np.ndarray | None = None,
+) -> trimesh.Trimesh | None:
+    """Build a combined trimesh for all colliders of a block, in the block frame."""
     colliders = get_colliders_for_block(block_id=block_id, dump_path=dump_path)
     if colliders is None:
         return None
@@ -1370,7 +1396,7 @@ def build_collider_mesh(*, block_id: int, solid_only: bool = True, dump_path: Pa
         if solid_only and collider.get("is_trigger", False):
             continue
 
-        collider_mesh = _build_collider_from_dump(collider=collider)
+        collider_mesh = _build_collider_from_dump(collider=collider, block_scale=block_scale)
         if collider_mesh is not None:
             parts.append(collider_mesh)
 

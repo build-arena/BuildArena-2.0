@@ -18,7 +18,7 @@ def descriptor(self: Block) -> str:
     mount_normal_unit = mount_normal_raw / mount_norm
 
     rot_mat = np.asarray(a=self.geo.rotation.rot_mat, dtype=np.float64)
-    shape_ext = np.asarray(a=self.geo.shape.virtual, dtype=np.float64).reshape(3)
+    shape_ext = np.asarray(a=self.geo.base_shape.virtual, dtype=np.float64).reshape(3)
 
     best_axis_world: np.ndarray | None = None
     best_score = -1.0

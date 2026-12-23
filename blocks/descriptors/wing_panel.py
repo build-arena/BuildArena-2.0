@@ -38,7 +38,7 @@ def descriptor(self: Block) -> str:
 
     vertex_strings: list[str] = []
     for local_vertex in _pentagon_vertices_local():
-        world_vertex = center_virtual + rot_mat @ local_vertex
+        world_vertex = center_virtual + rot_mat @ (self.geo.scale.virtual * local_vertex)
         vertex_strings.append(format_float_array(arr=Vector(vector=world_vertex).real, precision=2))
 
     chord_world = rot_mat @ np.array([0.0, 0.0, 1.0], dtype=np.float64)
