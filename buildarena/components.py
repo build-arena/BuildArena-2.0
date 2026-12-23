@@ -108,8 +108,20 @@ class Orientation:
     
     @property
     def euler(self) -> Vector:
-        """Return the euler angles. Do not use this for anything else but the .bsg file writing."""
-        return Vector(np.degrees(quaternion.as_euler_angles(self.quat)) + [270, 0, 0])
+        """Unity ``eulerAngles`` in degrees: rotate about Z, then X, then Y.
+
+        The game stores the end rotations of a connector this way, in the
+        machine frame. Do not use this for anything else but the .bsg file writing.
+        """
+        m = quaternion.as_rotation_matrix(self.quat)
+        cos_x = np.hypot(m[1, 0], m[1, 1])
+        x = np.arctan2(-m[1, 2], cos_x)
+        if cos_x > 1e-6:
+            y, z = np.arctan2(m[0, 2], m[2, 2]), np.arctan2(m[1, 0], m[1, 1])
+        else:
+            # Pointing straight up or down: Y and Z turn about the same line
+            y, z = np.arctan2(-m[2, 0], m[0, 0]), 0.0
+        return Vector(np.degrees([x, y, z]) % 360)
         
     def rotate(self, R):
         """Rotate and update the current Orientation using a new rotation matrix R"""

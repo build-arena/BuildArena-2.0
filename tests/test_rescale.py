@@ -155,6 +155,27 @@ class RescaleTests(unittest.TestCase):
         self.assertIn("thickness", m.rescale_block(brace, [1, 2, 1]))
         self.assertEqual(m.blocks[brace].geo.scale.virtual.tolist(), [0.4] * 3)
 
+    def test_connector_end_caps_sit_flush(self):
+        """Rebuilt the way Unity does (Ry Rx Rz), each cap faces out of its own face."""
+        def turn(axis, degrees):
+            return quaternion.as_rotation_matrix(quaternion.from_rotation_vector(np.radians(degrees) * np.eye(3)[axis]))
+
+        for angles in ([0, 0, 0], [0, 0, 90], [30, 20, 50]):
+            m = Machine(name="caps", save_dir=self.dir.name, write_full_history=False)
+            m.start(init_rotation=angles)
+            core = m.blocks["1"]
+            for name, face in core.faces.items():
+                key = str(m.uid)
+                m.attach_block_to("1", name, "Ballast")
+                arm = m.blocks[key]
+                for cap in [f for f in arm.faces.values() if f.sticky]:
+                    x, y, z = cap.normal.euler.virtual
+                    matrix = turn(1, y) @ turn(0, x) @ turn(2, z)
+                    np.testing.assert_allclose(matrix[:, 2], cap.normal.vec_abs.virtual, atol=1e-6)
+                    # square to the block as well: every cap edge runs along a block edge
+                    edges = np.abs(arm.geo.rotation.rot_mat.T @ matrix)
+                    np.testing.assert_allclose(np.sort(edges, axis=0), [[0] * 3, [0] * 3, [1] * 3], atol=1e-6)
+
     def test_history_replay(self):
         m, a, _, brace = self.bridge()
         m.rescale_block(a, [1, 1, 3])
