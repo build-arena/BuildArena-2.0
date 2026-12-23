@@ -1,0 +1,15 @@
+# MCP tools for BuildArena 1.0 build sessions: the 2.0 tools without block scaling or cameras.
+[tool_groups]
+build_only = true
+build = true
+default = true
+general = true
+refine = true
+control = true
+camera = false
+query = true
+save = true
+
+[tools]
+save_machine = true
+rescale_block = false

@@ -132,6 +132,11 @@ uv run python control/examples/starship_flight14/run.py
 一键配置中的环绕任务也调用相同的 Python 准备和启动逻辑。
 汽车脚本会先重新进入场景，清理残留的建造对象，再加载机器；此步骤在可选的 camera 编辑等待之前完成。
 
+**让 Agent 自己拍摄：** 建造时，Agent 可以用 `place_camera` 放置游戏内摄像机，不需要启动游戏。
+工具会直接用文字说明画面里有什么：最前面是哪些元件、谁被遮挡或切掉、谁在画面外，以及能拍全整机的参数；
+`preview_cameras` 再画出画面做最后检查。运行时由控制脚本按名字切换机位。
+用法见 [control/README.md](../control/README.md#film-a-run-with-the-machines-own-cameras)。
+
 任一命令追加 `--edit-before-start --camera-bsg MyCameraMachine`，即可预载后添加 camera，
 在游戏中另存为 `MyCameraMachine`，回到终端输入 `yes` 再自动运行。
 下次去掉 `--edit-before-start`、保留 `--camera-bsg MyCameraMachine` 即可复用。
@@ -220,6 +225,25 @@ Agent 的 MCP 配置，或使用 [`mcp.example.json`](../mcp.example.json)
 cd control
 uv run python -m besiege_cli --help
 ```
+
+### 缩放元件
+
+`rescale_block(block_id, scale)` 按元件自身的 X、Y、Z 轴设定尺寸，例如
+`[5, 5, 0.5]` 把方块变成平板。`attach_block_to` 安装新元件时也可以直接给
+`scale`。坐标轴随元件一起转动，Z 始终背离安装面；`get_block_details` 会说明
+每个轴对该元件的含义（推力轴、桨叶长度、滚动半径等）以及它当前的朝向。
+
+- 缩放属于元件的几何本身（[`buildarena/components.py`](../buildarena/components.py)
+  中的 `Geometry`）。碰撞体积、可粘接面、装在上面的元件、连接件端点都由它推出。
+- 粘接面等于碰撞体表面加上原始元件因 0.5 网格取整而留下的固定间隙。只有表面随
+  缩放变化，所以装上去的元件始终近到足以让游戏建立连接。真实尺寸请看
+  `solid size`：Single Wooden Block 宽 0.8，放大 5 倍是 4.0。
+- 尺寸不改变性能。游戏实测中，放大后的 Booster、Flying Block、Wing、Balloon
+  质量不变，推力或升力也与原尺寸相同。
+- 连接件只接受一个数，即粗细，两端始终留在各自的面上。
+
+如果某个工具会话不应提供缩放，用 `--tools-config` 传入一个在 `[tools]` 下写有
+`rescale_block = false` 的文件，`scale` 参数也会一并隐藏。
 
 ## 挑战产物与提交
 

@@ -396,9 +396,9 @@ def _block_fields(block: ET.Element, skip_keys) -> dict:
 
 
 def _zyz(angles_deg) -> list[float]:
-    """Rotation matrix of a connector's start/end-rotation, written by 2.0 as
-    quaternion.as_euler_angles (z-y-z) in degrees plus 270 on the first angle
-    (components.py:110-112). With the middle angle 0 or 180 only the sum or the
+    """Rotation matrix of a connector's start/end-rotation as 2.0 wrote it before
+    rescale_block existed: quaternion.as_euler_angles (z-y-z) in degrees plus 270
+    on the first angle. With the middle angle 0 or 180 only the sum or the
     difference of the other two is fixed, so the triples are compared as matrices."""
     def rz(t):
         return ((math.cos(t), -math.sin(t), 0.0), (math.sin(t), math.cos(t), 0.0), (0.0, 0.0, 1.0))
@@ -411,6 +411,25 @@ def _zyz(angles_deg) -> list[float]:
 
     a, b, g = (math.radians(v) for v in angles_deg)
     return [v for row in mul(mul(rz(a), ry(b)), rz(g)) for v in row]
+
+
+def _unity(angles_deg) -> list[float]:
+    """Rotation matrix of Unity euler angles (Ry Rx Rz), which 2.0 writes now."""
+    (sx, cx), (sy, cy), (sz, cz) = ((math.sin(math.radians(v)), math.cos(math.radians(v))) for v in angles_deg)
+    return [cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx,
+            cx * sz, cx * cz, -sx,
+            cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx]
+
+
+def _same_end_rotation(a, b) -> bool:
+    """Whether two connector end rotations agree, each in the old or the new format.
+    They only turn the visual end caps. The old format carries an extra 270 degrees
+    about z, so a saved old machine still matches its replay with the current code."""
+    def turned(m):   # Rz(270) times m
+        return m[3:6] + [-v for v in m[0:3]] + m[6:9]
+
+    return (_close(_zyz(a), _zyz(b)) or _close(_unity(a), _unity(b))
+            or _close(_zyz(a), turned(_unity(b))) or _close(turned(_unity(a)), _zyz(b)))
 
 
 def _close(a, b) -> bool:
@@ -430,7 +449,7 @@ def same_block(a: dict, b: dict) -> bool:
         vb = b["data"][key]
         if isinstance(va, list) != isinstance(vb, list):
             return False
-        if isinstance(va, list) and not _close(*((_zyz(va), _zyz(vb)) if key.endswith("-rotation") else (va, vb))):
+        if isinstance(va, list) and not (_same_end_rotation if key.endswith("-rotation") else _close)(va, vb):
             return False
         if not isinstance(va, list) and va != vb:
             return False

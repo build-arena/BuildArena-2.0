@@ -14,6 +14,11 @@ addressing fields per event::
       ]
     }
 
+An event can also switch the view to a camera of the machine, by its name, or
+back to the free view with ``null``::
+
+    {"time": 3.0, "camera": "chase"}
+
 Before installation the CLI resolves every event against the machine's
 channel spec (``besiege_cli.machine.infer_channels``), filling in the
 activation address (``keylist_index``, ``semantic_member_kind``) the mod
@@ -69,6 +74,15 @@ def read_timeline_json(path: str | Path) -> dict[str, object]:
     for index, event in enumerate(events):
         if not isinstance(event, dict):
             raise ValueError(f"{timeline_path} events[{index}] is not a JSON object.")
+        if "camera" in event:
+            name = event["camera"]
+            if set(event) != {"time", "camera"} or not (name is None or isinstance(name, str) and name):
+                raise ValueError(
+                    f"{timeline_path} events[{index}]: a camera switch has exactly 'time' and 'camera', "
+                    "a camera name or null for the free view."
+                )
+            float(event["time"])
+            continue
         missing = [field for field in _REQUIRED_EVENT_FIELDS if field not in event]
         if missing:
             raise ValueError(

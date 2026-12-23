@@ -15,8 +15,9 @@ import trimesh
 from trimesh.collision import CollisionManager
 from trimesh import Trimesh
 
+from .camera import CAMERA_KEYS, Camera
 from .components import Vector, Geometry, describe_spin, Orientation
-from .text_render import block_structure, machine_overview, section, issue
+from .text_render import block_structure, machine_overview, scale_lines, section, issue
 from .utils import *
 from .definitions_loader import load_runtime_blocks
 from .block_authoring import load_block_authoring
@@ -104,6 +105,20 @@ AvailableKeys = [
     'Alpha0 to Alpha9, for example, Alpha1', 
     'Keypad0 to Keypad9, for example, Keypad1', 
     ]
+
+
+MIN_SCALE, MAX_SCALE = 0.05, 50.0
+
+
+def parse_scale(scale: Union[float, List[float]]) -> list[float]:
+    """Return a scale as [x, y, z]; a single number means the same on all axes."""
+    values = list(scale) if isinstance(scale, (list, tuple, np.ndarray)) else [scale] * 3
+    if len(values) != 3 or any(isinstance(v, bool) or not isinstance(v, (int, float, np.number)) for v in values):
+        raise ValueError("Scale must be one number or a list of three numbers [x, y, z].")
+    values = [float(v) for v in values]
+    if not all(MIN_SCALE <= v <= MAX_SCALE for v in values):
+        raise ValueError(f"Each scale factor must be between {MIN_SCALE:g} and {MAX_SCALE:g}; got {values}.")
+    return values
 
 
 def _block_category_index() -> dict[str, list[tuple[str, str]]]:
@@ -242,6 +257,7 @@ class Block:
         self.local_id = local_id
         self.name: str = block_dict['name']
         self.type: str = block_dict['type']
+        self.scale_axes: List[str] = block_dict['scale_axes']
         self.mesh_key: str | None = block_dict.get('mesh_key')
         self.registry_path = _resolve_registry_path(registry_path)
         self.geo = Geometry(block_dict['vec_base'], block_dict['shape'], block_dict['root'], block_dict['scale'] if 'scale' in block_dict.keys() else None)
@@ -250,10 +266,7 @@ class Block:
         self.root_offset: float = float(block_dict.get('root_offset', 0.0))
         self.start_point = start_point
         if self.start_point is not None:
-            base_pos = self.start_point.center.real
-            if self.root_offset > 0:
-                base_pos = base_pos + self.root_offset * self.start_point.normal.vec_abs.real
-            self.geo.position = Vector.from_real(base_pos)
+            self.geo.position = self.mounted_position()
             self.geo.rotation = Orientation(rot=self.start_point.normal.quat, vec_base=Vector(block_dict['vec_base']))
         
         self.wiki: str = block_dict['wiki']
@@ -305,12 +318,35 @@ class Block:
         self.ref_key = f"{ref_name.replace(' ', '').replace('_', '')}_{self.guid.split('-')[0]}"
     
     @property
+    def mount_point(self) -> Vector:
+        """Global point where the block sits on the face it is mounted to"""
+        return self.start_point.seat(self.geo)
+
+    def _above_mount(self, offset: float) -> Vector:
+        """Global point ``offset`` unscaled units above the mount, along its normal"""
+        geo = self.geo
+        offset = offset * float(np.linalg.norm(geo.scale.virtual * geo.rotation.vec_base.virtual))
+        return Vector.from_real(self.mount_point.real + offset * self.start_point.normal.vec_abs.real)
+
+    def mounted_position(self) -> Vector:
+        """Origin the mount face gives this block, before any manual shift"""
+        return self._above_mount(max(self.root_offset, 0.0))
+
+    @property
     def center_pos(self) -> Vector:
         if self.start_point is None:
             # Starting block
             return self.geo.position
         # Other blocks
-        return Vector.from_real(self.start_point.center.real + self.center_offset * self.start_point.normal.vec_abs.real)
+        return self._above_mount(self.center_offset)
+
+    @property
+    def solid_size(self) -> np.ndarray | None:
+        """Extents of the solid colliders along the block's local axes, scale included"""
+        if self.type == "connection":
+            return None
+        from .collider_loader import build_collider_mesh
+        return build_collider_mesh(block_id=int(self.id), block_scale=self.geo.scale.virtual).extents
 
     def _spin_rotation_vector(self, *, spin_config: dict | None = None) -> Vector:
         config = spin_config if spin_config is not None else self.spin
@@ -384,11 +420,11 @@ class Block:
             from .collider_loader import infer_addpoint_faces_from_dump, infer_joint_faces_from_dump
             inferred_addpoint_faces = infer_addpoint_faces_from_dump(
                 block_id=int(self.id),
-                shape=self.geo.shape.virtual,
+                shape=self.geo.base_shape.virtual,
             )
             inferred_joint_faces = infer_joint_faces_from_dump(
                 block_id=int(self.id),
-                shape=self.geo.shape.virtual,
+                shape=self.geo.base_shape.virtual,
             )
             merged = {}
             if inferred_addpoint_faces is not None:
@@ -403,10 +439,12 @@ class Block:
                     rel_pos = face.get("rel_pos", [0.0, 0.0, 0.0])
                     normal = face.get("normal", [0.0, 0.0, 1.0])
                     role = face.get("role", "unknown")
+                    clearance = face.get("clearance", 0.0)
                 else:
                     rel_pos = face[0]
                     normal = face[1]
                     role = "unknown"
+                    clearance = 0.0
                 face_obj = Face(
                     name,
                     rel_pos,
@@ -415,6 +453,7 @@ class Block:
                     self.local_id,
                     self.name,
                     role=role,
+                    clearance=clearance,
                 )
                 if role == "joint":
                     face_obj.sticky = False
@@ -471,12 +510,11 @@ class Block:
         from .mesh_loader import load_aligned_game_mesh
         from .collider_loader import build_collider_mesh, get_visual_transform
 
-        shape_extents = np.asarray(self.geo.shape.virtual.tolist(), dtype=np.float64)
         block_id = int(self.id)
         visual_transform = get_visual_transform(block_id=block_id)
 
         if self.type != 'connection':
-            real_collider = build_collider_mesh(block_id=block_id, solid_only=True)
+            real_collider = build_collider_mesh(block_id=block_id, block_scale=self.geo.scale.virtual)
             if real_collider is None:
                 raise RuntimeError(
                     f"No solid colliders found in dump for block '{self.name}' "
@@ -499,7 +537,7 @@ class Block:
                     raise
                 # Missing Skins/Template OBJ. Outline falls back to the solid
                 # collider; documented in README, not warned on each placement.
-                aligned_mesh = real_collider.copy()
+                aligned_mesh = build_collider_mesh(block_id=block_id)
             self.outline = aligned_mesh
         else:
             self.collider = None
@@ -516,7 +554,9 @@ class Block:
         T[:3, :3] = self.geo.rotation.rot_mat
         T[:3, 3] = self.geo.position.virtual
         if self.collider is not None:
+            # Colliders are already built at the block's scale
             self.collider.apply_transform(T)
+        T[:3, :3] = self.geo.rotation.rot_mat * self.geo.scale.virtual
         self.outline.apply_transform(T)
     
     def update_faces(self):
@@ -609,7 +649,8 @@ class Block:
         if self.end_point is None or self.start_point is None or self.projection is None:
             return ""
 
-        projection = self.projection.virtual
+        # The game reads endpoints in the connector's own scaled frame
+        projection = self.projection.virtual / self.geo.scale.virtual
         start_euler = self.start_point.normal.euler.virtual
         end_euler = self.end_point.normal.euler.virtual
 
@@ -646,14 +687,21 @@ class Connector(Block):
     def __init__(self, block_dict: Dict, local_id, start_point: Face = None, end_point: Face = None, note: str = None, registry_path: Path | None = None):
         super().__init__(block_dict, local_id, start_point, note=note, registry_path=registry_path)
         self.end_point = end_point
-        # Compute the projection vector
-        projection_global = self.end_point.center.virtual - self.start_point.center.virtual
+        self.fit_span()
+
+    def fit_span(self):
+        """Stretch the connector between its two faces, wherever they are now"""
+        point_a = self.start_point.seat(self.geo).virtual
+        point_b = self.end_point.seat(self.geo).virtual
+        if np.linalg.norm(point_b - point_a) < 0.01:
+            raise ValueError("The two faces are too close to each other, please try again.")
         # Compute the projection vector in the local coordinate system of starting face
         R = self.start_point.normal.rot_mat
-        self.projection = Vector(R.T @ projection_global)
+        self.projection = Vector(R.T @ (point_b - point_a))
         self.outline = create_connector_mesh(
-            point_a=self.start_point.center.virtual,
-            point_b=self.end_point.center.virtual)
+            point_a=point_a,
+            point_b=point_b,
+            radius=0.05 * float(self.geo.scale.virtual[0]))
     
     def caption(self, finished, prefix: str = None):
         message = [block_structure(self, prefix=prefix)]
@@ -725,9 +773,11 @@ class Blocks:
             return False
         return block_data["type"] == "connection" and not block_data["disable"]
     
-    def get(self, block_name: str, local_id: str, start_point: Face = None, end_point: Face = None, note: str = None):
+    def get(self, block_name: str, local_id: str, start_point: Face = None, end_point: Face = None, note: str = None, scale: List[float] | None = None):
         # Get an instance of the specific block
         block_data = self.blocks.get(block_name)
+        if scale is not None:
+            block_data = {**block_data, 'scale': scale}
         if block_data['type'] == 'connection':
             block = Connector(block_data, local_id, start_point=start_point, end_point=end_point, note=note, registry_path=self.registry_path)
         elif block_data['type'] == 'basic':
@@ -765,6 +815,7 @@ class Machine:
         
         # Record Operations
         self.blocks: Dict[str, Block] = {}
+        self.cameras: Dict[str, Camera] = {}
         self.operation_history = []
         self.full_op_history_path = os.path.join(self.save_dir, f"{self.name}_full.json")
         self.init_full_op_history()
@@ -899,6 +950,9 @@ class Machine:
                 message.append(section("Build structure", [
                     block.caption(finished=True, prefix=prefix) for block in self.blocks.values()
                 ] or ["No blocks. Use start to create the root block."]))
+                if self.cameras:
+                    message.append(section("Cameras", [
+                        camera.caption(self.blocks[camera.block_id]) for camera in self.cameras.values()]))
                 message.append("Details: get_block_details(block_id) for configuration, directions and attachable faces.")
             elif self.blocks:
                 block = next(reversed(self.blocks.values()))
@@ -941,7 +995,9 @@ class Machine:
         if isinstance(block_id, int):
             block_id = str(block_id)
         if block_id in self.blocks.keys():
-            return self.blocks[block_id].caption(finished=False)
+            block = self.blocks[block_id]
+            return block.caption(finished=False) + "\n" + section(
+                "Scale axes (local, turn with the block)", scale_lines(block))
         else:
             return issue(f"Build ID {block_id}", "Block not found in the current authoring state.",
                          "Use get_machine_summary() to find an existing build ID.")
@@ -1033,12 +1089,14 @@ class Machine:
         if description == "":
             raise ValueError(f"Block authoring entry for '{module_name}' is missing description.")
 
-        return "\n".join(
-            [
-                f"Block Name: {module_name}",
-                f"Description: {description}",
-            ]
-        )
+        lines = [
+            f"Block Name: {module_name}",
+            f"Description: {description}",
+        ]
+        if entry["scale_axes"]:
+            lines.append("Scale axes: " + "; ".join(
+                f"{axis} = {meaning}" for axis, meaning in zip("XYZ", entry["scale_axes"])))
+        return "\n".join(lines)
 
     # Machine reuse
     def shift(self, shift_real: List):
@@ -1255,11 +1313,16 @@ class Machine:
             face.att_to.att_to = None
         # Update machine prompt
         remove_msg = f"You have successfully removed <ID {block.local_id}: {block.name}>."
+        lost = [name for name, camera in self.cameras.items() if camera.block_id == block.local_id]
+        for name in lost:
+            del self.cameras[name]
+        if lost:
+            remove_msg += f" Its cameras were removed with it: {', '.join(lost)}."
         
         return remove_msg
     
     @operation(placeholder="authored unique block names from the registry", group="build")
-    def attach_block_to(self, base_block: Union[str, int], face: str, new_block: str, note: str = None):
+    def attach_block_to(self, base_block: Union[str, int], face: str, new_block: str, note: str = None, scale: Union[float, List[float], None] = None):
         """
         Attach a new block to a face of an existing block.
         Use the exact face label returned by get_block_details; labels depend on the block definition.
@@ -1269,6 +1332,7 @@ class Machine:
             face (str): Face of the base block to attach to
             new_block (str): Type of block to attach, available types: {placeholder}
             note (str): Conceptual note or description about the new block
+            scale (float | List[float]): Optional size factor(s) [x, y, z] along the new block's own axes, default 1. See rescale_block.
             
         Returns:
             str: Status message about the attachment operation
@@ -1289,6 +1353,13 @@ class Machine:
             self.log_failed_operation("attach_block_to", error_message)
             return self.prompt
         else:
+            if scale is not None:
+                try:
+                    scale = parse_scale(scale)
+                except ValueError as exc:
+                    self.update_prompt(pre_msg=issue("attach_block_to", str(exc), "Correct the scale, or leave it out for the original size."))
+                    self.log_failed_operation("attach_block_to", str(exc))
+                    return self.prompt
             if isinstance(base_block, int):
                 base_block = str(base_block)
             if base_block in self.blocks.keys():
@@ -1306,7 +1377,7 @@ class Machine:
 
                     # Get the specified new block
                     local_id = str(self.uid)
-                    new_block: Block = self.blocks_storage.get(new_block, local_id, start_point=bb_face, note=note)
+                    new_block: Block = self.blocks_storage.get(new_block, local_id, start_point=bb_face, note=note, scale=scale)
 
                     # Delete occupied face
                     bb_face.sticky = False
@@ -1421,6 +1492,95 @@ class Machine:
             self.log_failed_operation("shift_block", error_message)
         return self.prompt
     
+    def _carried_by(self, block: Block) -> List[Block]:
+        """The block and everything mounted on it, directly or not, parents first."""
+        carried = [block]
+        for parent in carried:
+            carried += [
+                child for child in self.blocks.values()
+                if child.start_point is not None and child.start_point.local_id == parent.local_id
+            ]
+        return carried
+
+    def _set_scale(self, block: Block, scale: List[float]):
+        """Scale a block. Whatever is mounted on it rides along on the moved faces."""
+        carried = self._carried_by(block)
+        mounted = [item for item in carried if item.start_point is not None]
+        offsets = {
+            item.local_id: item.geo.position.virtual - item.mounted_position().virtual
+            for item in mounted
+        }
+        block.geo.scale = Vector(scale)
+        for item in mounted:
+            item.geo.position = Vector(item.mounted_position().virtual + offsets[item.local_id])
+        for item in carried:
+            item.init_collider(registry_path=item.registry_path)
+        carried_ids = {item.local_id for item in carried}
+        for item in self.blocks.values():
+            if isinstance(item, Connector) and carried_ids & {item.local_id, item.start_point.local_id, item.end_point.local_id}:
+                item.fit_span()
+        self.refresh_colliders()
+
+    @operation(group="refine")
+    def rescale_block(self, block_id: Union[str, int], scale: Union[float, List[float]]):
+        """
+        Set the size of a block along its own X, Y and Z axes, as factors of its original size.
+        The axes belong to the block and turn with it. Z always points away from the face the block is mounted on.
+        get_block_details names what X, Y and Z mean for that block (thrust axis, span, rolling radius, ...),
+        where each one points now, and the solid size in units. Read it before choosing the factors.
+        Factors are absolute, not cumulative: scaling by 2 twice still gives 2, and [1, 1, 1] restores the original.
+        The block grows from its mount. Its collision volume and attachable faces follow, and everything
+        mounted on it moves along with its face. Blocks attached later use the new face positions.
+        Scaling changes size and reach, not strength: in game tests mass, engine thrust, wing force and balloon
+        lift stayed the same at every size. To get more thrust or lift, add blocks or raise their sliders.
+        A connector takes a single factor, its thickness; both ends stay on their faces.
+        If the result overlaps another block, nothing changes.
+        Example, a flat plate from a cube mounted on a top face: rescale_block(block_id="2", scale=[5, 5, 0.5]).
+
+        Args:
+            block_id (Union[str, int]): ID of the block to scale
+            scale (Union[float, List[float]]): [x, y, z] factors, or one number for all three axes
+
+        Returns:
+            str: Resulting size and direction of each axis, the updated faces, and the blocks that moved along
+        """
+        block_id = str(block_id)
+        block = self.blocks.get(block_id)
+        error_message, moved = None, []
+        if block is None:
+            error_message = f"Specified block {block_id} not found, please try again."
+        else:
+            old_scale = block.geo.scale.virtual.tolist()
+            try:
+                factors = parse_scale(scale)
+                if isinstance(block, Connector) and len(set(factors)) > 1:
+                    raise ValueError("A connector only has a thickness: use one number, or three equal ones.")
+                carried = self._carried_by(block)[1:]
+                positions = {item.local_id: item.geo.position.virtual for item in carried}
+                self._set_scale(block, factors)
+                error_message = self.collision_detect(target_block_id=block_id) if self.do_collision else None
+                moved = [
+                    f"{item.local_id} ({item.name})" for item in carried
+                    if not np.allclose(item.geo.position.virtual, positions[item.local_id])
+                ]
+            except ValueError as exc:
+                error_message = str(exc)
+            if error_message and block.geo.scale.virtual.tolist() != old_scale:
+                self._set_scale(block, old_scale)
+        if error_message:
+            self.update_prompt(pre_msg=issue("rescale_block", error_message, "Use get_block_details(block_id) to check the size, scale axes and neighbours before retrying."))
+            self.log_failed_operation("rescale_block", error_message)
+            return self.prompt
+
+        self.update_prompt(pre_msg="\n".join([
+            f"The block {block_id} <{block.name}> now has this size:",
+            *scale_lines(block),
+            f"Moved along with it: {', '.join(moved) or 'none'}.",
+            block.caption(finished=False),
+        ]))
+        self.record_op = True
+        return self.prompt
+
     @operation(group="refine")
     def flip_spin(self, block_id: Union[str, int]):
         """
@@ -1452,6 +1612,121 @@ class Machine:
         return self.prompt
     
     # Collision detection
+    @operation(group="camera")
+    def place_camera(
+        self,
+        name: str,
+        block_id: Union[str, int, None] = None,
+        face: str | None = None,
+        look: List[float] | None = None,
+        mode: Literal["upright", "tracking", "first_person", "custom"] | None = None,
+        distance: float | None = None,
+        fov: float | None = None,
+        pan: float | None = None,
+        tilt: float | None = None,
+        roll: float | None = None,
+        smooth: float | None = None,
+        predict: float | None = None,
+    ):
+        """
+        Add an in-game camera, or change one that already has this name.
+        A camera is mounted on a face of a block and follows that block during the simulation. It has no
+        collision volume or mass, and the face stays free. A machine can have up to 20 cameras.
+        The camera sits `distance` units from the center of that face and looks along `look`, straight at it:
+        look=[0, 1, 0] films from the south towards the north; look=[-1, 1, -0.5] films from the south-east and above.
+        Pick a block that shows the motion you want to follow: the core for the whole machine, a booster for
+        its separation, a wheel hub's neighbour for the wheel. A camera on a spinning block spins with it.
+        The reply describes the view in words: which blocks are in front and where in the image, what hides or
+        cuts them, what is out of the frame, and the settings that would frame the whole machine. Adjust with
+        that text first; use preview_cameras for the final look. A control script can switch between cameras
+        by name while the simulation runs.
+        When changing a camera, give only what changes; everything else is kept, unless you change the mode,
+        which puts distance, fov and smooth back to the defaults of the new mode.
+        Example, a chase view: place_camera(name="chase", block_id="1", face="A", look=[0, 1, -0.4], distance=25).
+
+        Args:
+            name (str): Name used to preview and switch to this camera, for example "chase"
+            block_id (Union[str, int, None]): Block to follow; required for a new camera
+            face (str | None): Face of that block, from get_block_details; required for a new camera
+            look (List[float] | None): Viewing direction [East, North, Up] at the build pose; required for a new camera
+            mode (str | None): "upright" (default) follows position and heading and keeps the horizon level;
+                "tracking" also banks and pitches with the block; "first_person" looks out from the mount point;
+                "custom" turns with the block without rolling, with its own fov and predict
+            distance (float | None): Units from the face, 0.1 to 200. Default 20, or 0.1 in first_person
+            fov (float | None): Vertical field of view in degrees, 5 to 120; small values zoom in. Only
+                first_person (default 60) and custom (default 41) have one, the others use the player's game option
+            pan (float | None): Turn the view right (negative: left), degrees, to put the subject off center
+            tilt (float | None): Turn the view up (negative: down), degrees
+            roll (float | None): Roll of the view, degrees
+            smooth (float | None): 0 follows closely, 1 lags far behind. Default 0.5, or 0 in first_person.
+                Use a low value for fast machines
+            predict (float | None): custom only, 0 to 10: aim ahead of a moving block
+
+        Returns:
+            str: Where the camera is and what is in its view
+        """
+        old = self.cameras.get(name) if isinstance(name, str) else None
+        given = {
+            "block_id": None if block_id is None else str(block_id), "face": face, "look": look, "mode": mode,
+            "distance": distance, "fov": fov, "pan": pan, "tilt": tilt, "roll": roll, "smooth": smooth, "predict": predict,
+        }
+        given = {key: value for key, value in given.items() if value is not None}
+        try:
+            if old is None:
+                missing = [key for key in ("block_id", "face", "look") if key not in given]
+                if missing:
+                    raise ValueError(f"There is no camera {name!r} yet; a new one also needs: {', '.join(missing)}.")
+                used = {camera.key for camera in self.cameras.values()}
+                key = next((key for key in CAMERA_KEYS if key not in used), None)
+                if key is None:
+                    raise ValueError(f"A machine can have at most {len(CAMERA_KEYS)} cameras.")
+                camera = Camera(name=name, key=key, **given)
+            else:
+                kept = dict(vars(old))
+                if given.get("mode", old.mode) != old.mode:
+                    kept.update(distance=None, fov=None, smooth=None)
+                camera = Camera(**{**kept, **given})
+            block = self.blocks.get(camera.block_id)
+            if block is None:
+                raise ValueError(f"Specified block {camera.block_id} not found.")
+            if isinstance(block, Connector) or camera.face not in block.faces:
+                raise ValueError(f"Block {camera.block_id} {block.name} does not have face {camera.face}.")
+            if old is None or (old.block_id, old.face) != (camera.block_id, camera.face):
+                if not block.faces[camera.face].sticky:
+                    raise ValueError(f"Face {camera.face} of block {camera.block_id} {block.name} is already occupied.")
+        except ValueError as exc:
+            self.update_prompt(pre_msg=issue("place_camera", str(exc), "Use get_block_details(block_id) for the faces, or get_machine_summary() for the cameras, and retry."))
+            self.log_failed_operation("place_camera", str(exc))
+            return self.prompt
+        from .camera_preview import describe_views
+
+        self.cameras[name] = camera
+        self.update_prompt(pre_msg=f"{'Placed' if old is None else 'Changed'} {camera.caption(block)}\n"
+                                   + describe_views(self, [camera])[0])
+        self.record_op = True
+        return self.prompt
+
+    @operation(group="camera")
+    def remove_camera(self, name: str):
+        """
+        Remove an in-game camera.
+
+        Args:
+            name (str): Name of the camera
+
+        Returns:
+            str: Status message
+        """
+        if name not in self.cameras:
+            error_message = f"There is no camera {name!r}. Cameras: {', '.join(self.cameras) or 'none'}."
+            self.update_prompt(pre_msg=issue("remove_camera", error_message, "Use get_machine_summary() to list the cameras."))
+            self.log_failed_operation("remove_camera", error_message)
+            return self.prompt
+        del self.cameras[name]
+        self.update_prompt(pre_msg=f"Removed camera {name}.")
+        self.record_op = True
+        return self.prompt
+
     def in_collision(self):
         is_collision, collision_pairs = self.collision_manager.in_collision_internal(return_names=True)
         return is_collision, collision_pairs
@@ -1648,8 +1923,11 @@ class Machine:
         blocks_node.add(first_block.to_xml_node())
         for block in self.blocks.values():
             blocks_node.add(block.to_xml_node())
-        root.add(blocks_node)
         self.blocks[first_key] = first_block
+        # Cameras come last, so they never shift the index of a block
+        for camera in self.cameras.values():
+            blocks_node.add(camera.to_xml_node(self.blocks[camera.block_id], rotation))
+        root.add(blocks_node)
 
         return BsgDocument(root=root).render()
     

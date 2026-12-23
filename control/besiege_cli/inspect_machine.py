@@ -25,6 +25,9 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from buildarena.camera import CAMERA_BLOCK_ID
+
+from .cameras import named_cameras
 from .machine import BlockInstance, ControlChannel, channel_detail_lines
 
 if TYPE_CHECKING:  # buildarena.build is imported lazily inside load_build_module
@@ -103,7 +106,9 @@ def align_blocks(machine: "Machine", bsg_blocks: list[BlockInstance]) -> list[tu
     Mirrors ``Machine.to_xml``: the Starting Block is written first, then
     every other block in insertion order. Each pair must agree on the block
     type id; any mismatch means the JSON and BSG are not the same machine.
+    Cameras are not blocks of the build and are left out.
     """
+    bsg_blocks = [block for block in bsg_blocks if int(block.block_id) != CAMERA_BLOCK_ID]
     build_blocks = list(machine.blocks.values())
     starting = [block for block in build_blocks if block.name == "Starting Block"]
     if len(starting) != 1:
@@ -254,6 +259,13 @@ def machine_inspect_report(
             control_lines.append(f"      Catalog range: {display(bounds)}; catalog default: {display(default)}")
             if first_slider is None:
                 first_slider = (saved.local_index, name)
+    cameras = named_cameras(bsg_blocks)
+    if cameras:
+        lines.append(section("Cameras", [
+            *(machine.cameras[name].caption(machine.blocks[machine.cameras[name].block_id])
+              if name in machine.cameras else f"Camera {name}: added in the game" for name in cameras),
+            'Switch with client.switch_camera("name"), or the timeline event {"time": 3.0, "camera": "name"}; '
+            "None / null is the free view."]))
     lines.append(section("Control information", control_lines or ["No user-controllable channels or sliders."]))
     examples = []
     if first_control:

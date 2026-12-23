@@ -218,6 +218,14 @@ class BlockComparison(unittest.TestCase):
         self.assertFalse(same_block(self.block(data={"start-rotation": [10.0, 90.0, 0.0]}),
                                     self.block(data={"start-rotation": [0.0, 90.0, 10.0]})))
 
+    def test_old_and_current_euler_formats_of_one_rotation_match(self):
+        # a cap facing +x and one facing +y, as written before and after the change to Unity angles
+        for old, new in (([270.0, 90.0, 0.0], [0.0, 90.0, 0.0]), ([360.0, 90.0, -90.0], [270.0, 0.0, 0.0])):
+            self.assertTrue(same_block(self.block(data={"start-rotation": old}), self.block(data={"start-rotation": new})))
+            self.assertTrue(same_block(self.block(data={"start-rotation": new}), self.block(data={"start-rotation": old})))
+        self.assertFalse(same_block(self.block(data={"start-rotation": [270.0, 90.0, 0.0]}),
+                                    self.block(data={"start-rotation": [270.0, 0.0, 0.0]})))
+
     def test_tolerance_and_quaternion_sign(self):
         self.assertTrue(same_block(self.block(), self.block(rotation=[0.0, 0.0, 0.7071067811865475, -0.7071067811865476])))
         self.assertTrue(same_block(self.block(), self.block(position=[1.0 + 4e-16, -2.0, 0.5])))

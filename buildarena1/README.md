@@ -81,7 +81,7 @@ The evaluation reads one directory per build session, called a sample:
 | `final_reply.txt` | transport | The session's last reply, with the `<functionality>` and `<motion_control>` sections. Without them the whole reply goes to the control agent and the sample is flagged. |
 | `meta.json`, `usage.json`, `build_check.json` | no | Session status, token use (`input_tokens`, `output_tokens`, `requests`), and the results of checks made by the build side. A check named in `GATE_CHECKS` of `evalkit/sample.py` that is `false` keeps the sample from evaluation. Checks in `FLAG_CHECKS` only flag it. |
 
-The build session should start the MCP server with the narrowed registry, give each sample its own save directory, and not offer `load_machine_from_history` to the model. That tool would load a whole machine from a file.
+The build session should start the MCP server with the narrowed registry, give each sample its own save directory, and not offer `load_machine_from_history` to the model. That tool would load a whole machine from a file. BuildArena 1.0 had no block scaling, so also start the server with `--tools-config buildarena1/mcp_tools.toml`, which turns `rescale_block` and the `scale` argument off.
 
 ## 4 Evaluating a sample
 

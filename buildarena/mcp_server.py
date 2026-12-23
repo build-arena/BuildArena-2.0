@@ -12,6 +12,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mcp.server import FastMCP
+from mcp.server.fastmcp import Image
 
 from buildarena.build import Machine
 from buildarena.history_json import prepare_history_json
@@ -191,6 +192,40 @@ def save_machine(spawn_y: float | None = None) -> str:
     return f"Saved machine '{machine.name}' to {machine.save_dir}"
 
 
+def preview_cameras(names: list[str] | None = None, image: bool = True) -> list:
+    """
+    See through the machine's cameras now, without starting the game.
+    Returns an image and, for each camera, the same description of the view as place_camera.
+    It shows the machine as built, standing on flat ground. In the simulation the camera follows its block.
+    Light and terrain differ from the game. Several cameras come back as one labelled sheet.
+
+    Args:
+        names (list[str] | None): Cameras to look through; leave out for all of them
+        image (bool): False returns only the descriptions, for example after changing the machine
+
+    Returns:
+        list: The descriptions and the image, which is also saved as a PNG file
+    """
+    from buildarena.camera_preview import contact_sheet, describe_views, render_views
+
+    machine = _get_specimen()
+    if not machine.cameras:
+        raise ValueError("The machine has no cameras yet; add one with place_camera.")
+    chosen = list(machine.cameras) if names is None else list(dict.fromkeys(names))
+    unknown = [name for name in chosen if name not in machine.cameras]
+    if unknown or not chosen:
+        raise ValueError(f"No such camera: {unknown}. Cameras: {', '.join(machine.cameras)}.")
+    if not image:
+        return ["\n\n".join(describe_views(machine, [machine.cameras[name] for name in chosen]))]
+    size = (960, 540) if len(chosen) == 1 else (640, 360)
+    views = render_views(machine, [machine.cameras[name] for name in chosen], width=size[0], height=size[1])
+    folder = machine._local_machine_mirror_dir() / "cameras"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (f"{chosen[0]}.png" if len(chosen) == 1 else "all_cameras.png")
+    contact_sheet(views).save(path)
+    return ["\n\n".join([*(view.text for view in views), f"Image file: {path}"]), Image(path=path)]
+
+
 def _iter_machine_operation_groups() -> dict[str, list[Callable]]:
     groups: dict[str, list[Callable]] = {}
     for attr_name in dir(Machine):
@@ -237,12 +272,15 @@ def _gather_machine_operations(*, config: dict):
     return ordered_ops
 
 
-def _machine_operation_proxy(*, operation_name: str, operation_fn: Callable) -> Callable:
+def _machine_operation_proxy(
+    *, operation_name: str, operation_fn: Callable, hidden: frozenset[str] = frozenset()
+) -> Callable:
+    """Wrap a Machine operation as a tool, without the parameters named in ``hidden``."""
     signature = inspect.signature(operation_fn)
     parameters = [
         parameter
         for name, parameter in signature.parameters.items()
-        if name != "self"
+        if name != "self" and name not in hidden
     ]
     proxy_signature = inspect.Signature(
         parameters=parameters,
@@ -255,7 +293,10 @@ def _machine_operation_proxy(*, operation_name: str, operation_fn: Callable) -> 
         return operation(**kwargs)
 
     proxy.__name__ = operation_name
-    proxy.__doc__ = operation_fn.__doc__
+    proxy.__doc__ = "\n".join(
+        line for line in (operation_fn.__doc__ or "").splitlines()
+        if not line.strip().startswith(tuple(f"{name} (" for name in hidden))
+    ) if hidden else operation_fn.__doc__
     proxy.__signature__ = proxy_signature
     return proxy
 
@@ -276,12 +317,18 @@ def _register_lifecycle_tools(*, config: dict) -> None:
         config=config, tool_name="save_machine"
     ):
         _register_tool(fn=save_machine)
+    if _group_enabled(config=config, group_name="camera") and _tool_enabled(
+        config=config, tool_name="preview_cameras"
+    ):
+        _register_tool(fn=preview_cameras)
 
 
 def _register_machine_operation_tools(*, config: dict) -> None:
     """Bulk-register Machine operation proxies onto the FastMCP server."""
+    # Turning rescale_block off turns scaling off everywhere, attach_block_to included.
+    hidden = frozenset() if _tool_enabled(config=config, tool_name="rescale_block") else frozenset({"scale"})
     for fn in _gather_machine_operations(config=config):
-        proxy = _machine_operation_proxy(operation_name=fn.__name__, operation_fn=fn)
+        proxy = _machine_operation_proxy(operation_name=fn.__name__, operation_fn=fn, hidden=hidden)
         _register_tool(fn=proxy)
 
 

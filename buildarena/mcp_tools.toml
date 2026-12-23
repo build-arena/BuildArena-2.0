@@ -5,6 +5,7 @@ default = true
 general = true
 refine = true
 control = true
+camera = true
 query = true
 save = true
 
