@@ -52,6 +52,23 @@ class Cameras:
                 print(f"  camera {name}: {error}", flush=True)
 
 
+def failed_start(t, flight):
+    """reason why this start cannot fly, or None
+
+    Now and then the game starts a simulation in which it stops updating blocks (a NullReferenceException in every physics step):
+    the hoist ropes never hold and the engines never burn.
+    """
+    log = flight.log
+    if flight.ph == "scrub":
+        return "the stack leans on its pad"
+    heights = (log.get("T") or {}).get("z")
+    if flight.ph == "hold" and t > 0.3 and heights and sum(heights) / len(heights) < -2.0:
+        return "the hoist ropes do not hold"
+    if flight.ph == "ascent" and t > flight.t0 + 4.0 and log.get("h", 99.0) < 0.5:
+        return "the engines do not burn"
+    return None
+
+
 def main() -> int:
     run_dir = Path(os.environ[ENV_RUN_DIR])
     guids = json.loads((run_dir / "rebuild_manifest.json").read_text(encoding="utf-8"))["build_id_to_guid"]
@@ -78,8 +95,11 @@ def main() -> int:
             if t - last >= 5.0:
                 last = t
                 print(f"  t={t:6.1f} alive={alive} {json.dumps(flight.log, default=float)[:300]}", flush=True)
-            if flight.ph == "scrub":
-                print("Launch scrubbed: the stack leans on its pad. Run the example again.", flush=True)
+            reason = failed_start(t, flight)
+            if reason:
+                print(f"Launch scrubbed: {reason}.", flush=True)
+                # run_example.py starts the simulation again when it finds this file
+                (run_dir / "failed_start.json").write_text(json.dumps({"time": t, "reason": reason}), encoding="utf-8")
                 break
             if done is None and GOALS <= {e["ev"] for e in flight.ev}:
                 done = t

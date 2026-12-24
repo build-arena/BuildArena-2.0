@@ -36,6 +36,7 @@ class PreparedExample:
     run_dir: Path
     environment: dict[str, str]
     clear_prefix: str
+    start_attempts: int = 1
 
 
 def _shuttle_settings(tree, guids, run_dir, folder):
@@ -131,7 +132,8 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
     }, indent=2), encoding="utf-8")
     print(f"Rebuilt {len(guids)} blocks; source directory contains no generated outputs.", flush=True)
     return PreparedExample(name, bsg, folder / "controller.py", run_dir,
-                           settings["ENVIRONMENT"], settings["CLEAR_PREFIX"])
+                           settings["ENVIRONMENT"], settings["CLEAR_PREFIX"],
+                           settings.get("START_ATTEMPTS", 1))
 
 
 @contextmanager
@@ -189,6 +191,27 @@ def execute_prepared(example: PreparedExample, *, besiege_data=None, catalog=Non
         return cmd_run(build_parser().parse_args(args))
 
 
+def execute_with_retries(example: PreparedExample, *, edit_before_start=False, **options) -> int:
+    """Run the example; start again when the controller left failed_start.json (a start that cannot fly).
+
+    The files of a failed start are kept in failed_start_<n>/. Any other failure is returned at once.
+    """
+    marker = example.run_dir / "failed_start.json"
+    prepared = set(example.run_dir.iterdir())
+    for attempt in range(1, example.start_attempts + 1):
+        code = execute_prepared(example, edit_before_start=edit_before_start and attempt == 1, **options)
+        if code == 0 or not marker.exists() or attempt == example.start_attempts:
+            return code
+        reason = json.loads(marker.read_text(encoding="utf-8")).get("reason", "unknown")
+        kept = example.run_dir / f"failed_start_{attempt}"
+        kept.mkdir()
+        for path in set(example.run_dir.iterdir()) - prepared - {kept}:
+            if not path.name.startswith("failed_start_"):
+                path.replace(kept / path.name)
+        print(f"Start {attempt} failed: {reason}. Starting again.", flush=True)
+    return code
+
+
 def main(default_example=None):
     parser = argparse.ArgumentParser(description=__doc__)
     if default_example is None:
@@ -219,9 +242,9 @@ def main(default_example=None):
     if args.prepare_only:
         print(f"Prepared only: {example.bsg}")
         return 0
-    return execute_prepared(example, besiege_data=args.besiege_data, catalog=args.catalog,
-                            edit_before_start=args.edit_before_start, camera_bsg=args.camera_bsg,
-                            tail_seconds=args.tail_seconds)
+    return execute_with_retries(example, besiege_data=args.besiege_data, catalog=args.catalog,
+                                edit_before_start=args.edit_before_start, camera_bsg=args.camera_bsg,
+                                tail_seconds=args.tail_seconds)
 
 
 if __name__ == "__main__":
