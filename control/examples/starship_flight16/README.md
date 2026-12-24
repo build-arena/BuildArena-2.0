@@ -11,7 +11,7 @@ root in PowerShell, with no other example running:
 uv run python control/examples/starship_flight16/run.py
 ```
 
-This command rebuilds the machine from `machine.json` (4,916 MCP operations, about 15 to 20 minutes), launches Besiege, and
+This command rebuilds the machine from `machine.json` (4,956 MCP operations, about 15 to 20 minutes), launches Besiege, and
 runs the complete automatic controller. Generated machines, logs, and telemetry are saved under `datacache/manual_cases/`.
 
 Append `--edit-before-start` to place cameras before the mission, or `--prepare-only` to rebuild without starting the
@@ -24,7 +24,7 @@ to the launch tower and was caught by its arms 6 min 29 s after liftoff, then lo
 could catch the ship later. The ship reached a circular orbit with one more burn and released 24 Starlink V3 satellites, three
 of them with cameras.
 
-This example flies that sequence on **LONE ORB** with one machine of 1,141 blocks: the stack, the launch tower with its two
+This example flies that sequence on **LONE ORB** with one machine of 1,161 blocks: the stack, the launch tower with its two
 catch arms, and a transporter. One controller flies the booster, the ship, the satellites and the tower at the same time. The
 ship stays in orbit; its own return is not part of the example. Time is compressed: the catch comes about a minute after
 liftoff, and the whole mission takes about 5 minutes of simulation.
@@ -37,18 +37,16 @@ One recorded flight:
 | T+ (s) | Event |
 | ---: | --- |
 | 0 | Liftoff, 33 engines |
-| 12 | Main engine cutoff |
+| 13 | Main engine cutoff |
 | 13 | Hot staging |
 | 17 | Boostback burn |
 | 34 | Landing burn |
-| 34 | Ship engine cutoff |
-| 48 | Ship in circular orbit |
+| 37 | Ship engine cutoff |
+| 51 | Ship in circular orbit |
 | 52 | Booster caught by the tower arms |
-| 61 | First three satellites released |
-| 114 | Booster stands on the transporter, transporter leaves |
-| 157 | Arms ready for the ship |
-| 160 | All 24 satellites released, wings open |
-| 210 | 24 satellites on one orbit at equal distances |
+| 64 | First three satellites released |
+| 145 | Booster stands on the transporter, transporter leaves |
+| 164 | All 24 satellites released, wings open |
 
 ## Runtime and source map
 
@@ -107,10 +105,10 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
 
 ## Evidence and limitations
 
-- Work in progress. All five recorded flights of this machine caught the booster and released the 24 satellites. Three of them
-  ran long enough to reach the final formation; in the one that was measured, every satellite was within 2 units of its slot.
-- The transfer of the booster is not reliable yet: in one flight the top of the tower broke, in one the booster fell over when the
-  transporter left, because a catch pin was held by the end stop of an arm.
+- Work in progress. The tower transfer was reworked after failed test flights: braces across every column joint, a stop above the
+  stand that averages whole swings before the booster is set down, and arms that centre on the booster before the transporter
+  leaves. The first flight with all three changes completed the transfer; more flights follow.
+- An earlier build of the same ship and satellites put all 24 satellites within 2 units of their slots.
 - The tower stands on the ground by its weight; it is not anchored.
 - The ship quick-disconnect arm of the real tower is left out.
 - The stack still sways a little when the simulation starts. If it leans too far at the planned ignition time, the controller
