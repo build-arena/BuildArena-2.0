@@ -254,7 +254,8 @@ class Drive:
         ok = s.p.go(u, dt)
         vt = s.p.v + 1.2 * (s.p.x - s.u)
         go = max(-1, min(1, vt / 1.0))
-        turn = -0.03 * s.yaw - 0.12 * s.v * go  # positive = to the left
+        # positive = to the left
+        turn = max(-0.6, min(0.6, -0.05 * s.yaw - 0.35 * s.v * go))
         for i, sg in ((0, 1), (1, -1)):  # i=0 right hand side wheels
             v = vt + sg * turn * 2.0
             for j in range(4):
@@ -304,8 +305,17 @@ class TowerSeq:
         s.t0 = t
         s.ev(t, "tower_" + ph)
 
+    # The north arm meets the tower columns at 86 degrees and would tear off its guide rail. At this limit the pins still pass the end stops with a gap of .3
+    # when the booster stands .8 off the middle (outclr.py)
+    NMAX = 83.5
+    # each arm stays this far open while it carries the booster. Fully closed, the arms leave .1 to .3 beside the steel skin, and a swaying booster scrapes its plates off;
+    # the pins still lie on the whole width of the rails
+    GAP = 2.0
+
     def closed(s):
-        return s.ph == "close" and max(abs(sum(q) / 2) for q in s.A.q.values()) < 2.5
+        return (
+            s.ph == "close" and max(abs(sum(q) / 2 - g) for q, g in ((s.A.q["n"], s.GAP), (s.A.q["s"], -s.GAP))) < 2.5
+        )
 
     def step(s, cmd, t, d, hp=None, off=9.0, caught=False, down=True):
         if s.ph == "hold" and not down:
@@ -324,9 +334,9 @@ class TowerSeq:
             s.A.p["n"].vm = s.A.p["s"].vm = 5.0
             s.A.p["n"].a = s.A.p["s"].a = 1.2
             s.go(t, "hold")
-        an = dict(park=(s.op, -s.op), track=(14.0, -14.0), close=(0.0, 0.0)).get(s.ph, (0.0, 0.0))
+        an = dict(park=(s.op, -s.op), track=(14.0, -14.0)).get(s.ph, (s.GAP, -s.GAP))
         if af("slew"):
-            an = (s.TH + s.dth,) * 2
+            an = (s.TH + s.dth + s.GAP, s.TH + s.dth - s.GAP)
         if s.ph == "align":
             # the pins never land exactly in the middle: look where the booster really hangs, turn the arms and drive the transporter until both agree
             p = np.array(d[s.D.r.g["b0"]]["position"]) * 0.8 + np.array(d[s.D.r.g["b9"]]["position"]) * 0.2 - s.D.H
@@ -354,12 +364,12 @@ class TowerSeq:
                 if moving:
                     C["t"] = t
                 elif q > 4 and t - C["t"] > 2.5 and not C["ok"]:
-                    if abs(C["m"]) < 0.25 or C["n"] >= 3:
+                    if abs(C["m"]) < 0.25 or C["n"] >= 3 or (C["m"] > 0 and s.OUT[0] + C["sh"] >= s.NMAX):
                         C["ok"] = True
                         s.ev(t, "tower_clear", off=round(C["m"], 2), turn=round(C["sh"], 1))
                     else:
-                        C.update(n=C["n"] + 1, t=t, sh=float(np.clip(C["sh"] + math.degrees(C["m"] / 5.9), -13, 13)))
-            an = (s.OUT[0] + C["sh"], s.OUT[1] + C["sh"])
+                        C.update(n=C["n"] + 1, t=t, sh=float(np.clip(C["sh"] + math.degrees(C["m"] / 5.9), -10, 8)))
+            an = (min(s.NMAX, s.OUT[0] + C["sh"]), s.OUT[1] + C["sh"])
         if af("back"):
             an = (s.rdy, -s.rdy)
         # rails slope towards the tower while they carry the booster: its pins must not walk out to the arm tips
