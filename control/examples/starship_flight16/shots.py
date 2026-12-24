@@ -1,0 +1,42 @@
+"""Camera schedule of the flight: (camera, event, seconds after it). The cameras are part of machine.json (tool place_camera).
+
+An entry whose event has happened takes over from the one before it; `start` is the start of the simulation. The names of the
+events are the ones the controller writes to flight_events.json."""
+
+SHOTS = [
+    ("pad_wide", "start", 0.0),
+    ("pad_far", "start", 2.5),
+    ("pad_engine", "ignition", 0.0),
+    ("pad_low", "liftoff", 0.6),
+    ("b_down", "liftoff", 3.0),
+    ("stack_chase", "liftoff", 5.2),
+    ("b_up", "liftoff", 8.5),
+    ("b_stage", "meco", 0.0),
+    ("s_chase", "hot_staging", 1.2),
+    ("b_chase", "boostback", 0.0),
+    ("s_engine", "boostback_off", 0.0),
+    ("s_chase", "boostback_off", 4.0),
+    ("b_fin", "seco", 1.0),
+    ("b_chase", "landing_burn", 0.0),
+    ("catch_low", "gate", 0.0),
+    ("catch_side", "gate", 3.0),
+    ("catch_close", "gate", 6.0),
+    ("arm_tip", "catch_position", 1.0),
+    ("transfer", "booster_shutdown", 2.0),
+    ("bay_door", "eject_layer_2", 0.0),
+    ("transfer2", "tower_slew", 0.0),
+    ("bay_rack", "eject_layer_4", 0.0),
+    ("transfer", "tower_lower", 0.0),
+    ("transfer2", "tower_open", 0.0),
+    ("sat16", "eject_layer_6", 3.0),
+    ("door_out", "eject_layer_7", 0.0),
+    ("sat21", "eject_layer_7", 6.0),
+    ("bay_low", "eject_layer_8", 0.0),
+    ("sat24", "eject_layer_8", 6.0),
+    ("sat01", "all_deployed", 0.0),
+    ("pad_wide", "tower_ready", 0.0),
+    ("train_top", "all_deployed", 20.0),
+    ("sat24", "all_deployed", 40.0),
+    ("train_side", "all_deployed", 60.0),
+    ("train_top", "constellation_ready", 0.0),
+]

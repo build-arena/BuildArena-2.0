@@ -24,6 +24,7 @@ EXAMPLES = {
     "transforming_car_aerobatics": ("BARREN EXPANSE", 25, 3.0, 600),
     "shuttle_booster_recovery": ("LONE ORB", 25, 0.0, 1700),
     "starship_flight14": ("LONE ORB", 25, 0.0, 2400),
+    "starship_flight16": ("LONE ORB", 25, 0.0, 3000),
 }
 
 
@@ -84,6 +85,7 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
         raise ValueError(f"Unknown example: {name}")
     folder = REPO / "control" / "examples" / name
     history = folder / "machine.json"
+    settings = runpy.run_path(str(folder / "mission.py"))
     run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
     source_hash = hashlib.sha256(history.read_bytes()).hexdigest()
@@ -101,7 +103,8 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
             machine.rebuild_from_history(progress)
         if len(machine.operation_history) != len(operations):
             raise ValueError("History replay rejected operations; inspect rebuild.log.")
-        tree = ET.fromstring(machine.to_xml())
+        # SPAWN_Y: the spawn height the machine was saved with, where the automatic one would drop it onto the ground
+        tree = ET.fromstring(machine.to_xml(spawn_y=settings.get("SPAWN_Y")))
     # Stable per-history GUIDs allow a saved camera variant to survive a fresh
     # rebuild. Build IDs, not block ordering or old machine GUIDs, are the key.
     guids = {str(i): str(uuid.uuid5(uuid.NAMESPACE_URL, f"buildarena:{source_hash}:{i}"))
@@ -120,7 +123,6 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
     bsg = run_dir / f"{name}.bsg"
     ET.indent(tree, space="    ")
     ET.ElementTree(tree).write(bsg, encoding="utf-8", xml_declaration=True)
-    settings = runpy.run_path(str(folder / "mission.py"))
     (run_dir / "rebuild_manifest.json").write_text(json.dumps({
         "history": str(history), "history_sha256": source_hash,
         "operations": len(operations), "blocks": len(guids), "build_id_to_guid": guids,
