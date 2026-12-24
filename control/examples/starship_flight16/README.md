@@ -105,9 +105,9 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
 
 ## Evidence and limitations
 
-- Work in progress. The tower transfer was reworked after failed test flights: braces across every column joint, a stop above the
-  stand that averages whole swings before the booster is set down, and arms that centre on the booster before the transporter
-  leaves. The first flight with all three changes completed the transfer; more flights follow.
+- Work in progress: the catch and the satellite deployment work, the transfer of the booster is still being tested. In two of four
+  flights of this build the tower broke while the booster hung on the ropes, because the winches answered to the sway and kept it
+  going. The present controller leaves the winches alone while nothing is meant to move; flights with it follow.
 - An earlier build of the same ship and satellites put all 24 satellites within 2 units of their slots.
 - The tower stands on the ground by its weight; it is not anchored.
 - The ship quick-disconnect arm of the real tower is left out.

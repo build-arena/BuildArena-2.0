@@ -89,6 +89,7 @@ class Hoist:
     TAU = 2.0
     LEAD = 0.5
     TIP = 0.12
+    DB = 0.14
     tip0 = 0.0
     lead = 0.0
     dl = 0.0
@@ -105,7 +106,8 @@ class Hoist:
         s.acc = {}
         s.L = {}
         s.l = {}
-        s.m = {}
+        s.wait = {}
+        s.todo = {}
         s.pl = {}
 
     def height(s, d, b):
@@ -150,13 +152,15 @@ class Hoist:
         q = max(-0.5 * dt, min(0.5 * dt, want - s.lead))
         s.lead += q
         s.dl = q / dt if dt > 0 else 0.0
-        # the ropes are springs and the load bounces on them at about 1 Hz: a winch that reacts to that drives it. So the ropes are paid out by feed forward
-        # and trimmed only on the slow average; a winch cannot run slower than slider .3, slower speeds are made of short pulses
+        # The ropes are springs: the load bounces on them at about 1 Hz and sways with the tower in 4 to 6 s. Left alone both die out within 6 s, but winches that
+        # answer to them keep them going until the tower breaks. So the ropes are paid out by feed forward and trimmed only on a slow average. While nothing is meant
+        # to move, one trim is followed by a pause. A winch cannot run slower than slider .3, slower speeds are made of short pulses
+        mv = s.p.v != 0 or (s.arms is not None and any(q.v != 0 for q in s.arms.p.values()))
         for w, (A_, B_, b, n_, o_) in s.R.items():
             h = s.height(d, b)
             s.h[w] = h
             f = s.f.setdefault(w, h)
-            s.f[w] = f = f + (h - f) * min(1.0, dt / s.TAU)
+            s.f[w] = f = f + (h - f) * min(1.0, dt / (s.TAU if mv else 4.0))
             # the ropes of the carriage run ahead when it goes down: the load must stay on the ropes of the arms. Once it leans on the shoes of the carriage they lock by friction
             want_ = (
                 s.p.x
@@ -165,28 +169,32 @@ class Hoist:
             )
             e = want_ - f
             tr = 0.0
-            if abs(e) > (0.04 if s.on.get(w) else 0.14):
-                s.on[w] = True
-                tr = max(-0.22, min(0.22, 0.3 * e))
+            lim = s.DB if n_ is not None else 0.14
+            if mv:
+                s.on[w] = abs(e) > (0.04 if s.on.get(w) else 0.14)
+                s.todo[w] = 0.0
+                s.wait[w] = t + 6.0
+                if s.on[w]:
+                    tr = max(-0.22, min(0.22, 0.3 * e))
             else:
+                # at rest: measure for 8 s, make up the measured error once, measure again
                 s.on[w] = False
-            # give way to a rising rope force and take it back afterwards: this damps the bounce
-            y = h - s.l.get(w, 0.0)
-            m = s.m.get(w, y)
-            s.m[w] = m = m + (y - m) * min(1.0, dt / 1.5)
-            damp = max(-0.8, min(0.8, 2.5 * (y - m))) if abs(y - m) > 0.05 else 0.0
+                if t > s.wait.get(w, 0.0):
+                    s.wait[w] = t + 8.0
+                    if abs(e) > lim:
+                        s.todo[w] = max(-0.35, min(0.35, e))
+                        s.f[w] = want_
+                q = s.todo.get(w, 0.0)
+                if abs(q) > 0.03:
+                    tr = math.copysign(0.1, q)
+                    s.todo[w] = q - tr * dt
             if n_ is not None:
                 # a sinking arm tilts its carriage until the shoes jam: never pay out rope to an arm that already hangs too low, and pull it up faster the lower it hangs
-                damp = max(-0.3, min(0.3, damp))
-                if h < want_ - 0.1:
-                    damp = max(damp, 0.0)
-                elif h > want_ + 0.1:
-                    damp = min(damp, 0.0)
                 if want_ - h > 0.35:
                     tr = max(tr, min(0.6, 0.22 + 0.8 * (want_ - h - 0.35)))
             if n_ is None and s.lead > 0:
-                tr = damp = 0.0  # slack on purpose
-            v = s.p.v + tr + damp + s.ff(w, dt) - (s.dl if n_ is None else 0.0)
+                tr = 0.0  # slack on purpose
+            v = s.p.v + tr + s.ff(w, dt) - (s.dl if n_ is None else 0.0)
             s.acc[w] = max(-0.25, min(0.25, s.acc.get(w, 0.0) + v * dt))
             vmin = 0.3 * 2.05
             run = 0.0
@@ -255,8 +263,12 @@ class Drive:
                 cmd.slider(g, "speed", min(abs(v) * s.K, 2.0) if on else 0.0)
                 if on:
                     cmd.key(g, "ForwardKey" if ((v > 0) == (i == 0)) else "BackwardKey")
+        # at rest means that the place does not change. The speed is no measure: wheels that push against an obstacle make the transporter tremble
+        if abs(s.u - getattr(s, "u0", 9e9)) > 0.12:
+            s.u0 = s.u
+            s.still = 0.0
         e = abs(s.u - u)
-        s.still = (getattr(s, "still", 0.0) + dt) if e < 0.9 and abs(s.vel) < 0.06 else 0.0
+        s.still = s.still + dt if e < 0.9 and ok else 0.0
         # something in the way: the locks reach far enough to take the load a little off centre
         return ok and (e < 0.25 or s.still > 12.0)
 
@@ -269,7 +281,7 @@ class TowerSeq:
 
     SEQ = ("hold", "drivein", "slew", "align", "lower", "open", "driveout", "back", "ready")
 
-    def __init__(s, rig, XH, TH, ZLOW=-3.3, OUTA=(80, 50), ready=22.0, hold=3.0, ev=None):
+    def __init__(s, rig, XH, TH, ZLOW=-3.3, OUTA=(82, 48), ready=22.0, hold=3.0, ev=None):
         s.A = Arms(rig, v=5.0, a=1.2)
         s.H = Hoist(rig)
         s.H.arms = s.A
@@ -318,15 +330,36 @@ class TowerSeq:
         if s.ph == "align":
             # the pins never land exactly in the middle: look where the booster really hangs, turn the arms and drive the transporter until both agree
             p = np.array(d[s.D.r.g["b0"]]["position"]) * 0.8 + np.array(d[s.D.r.g["b9"]]["position"]) * 0.2 - s.D.H
-            s.av.append((float(p @ s.D.X) - s.D.R0, math.degrees(math.atan2(float(p @ s.D.Y), float(p @ s.D.X)))))
-            if q > 4 and not s.al:
+            q > 1 and s.av.append(
+                (float(p @ s.D.X) - s.D.R0, math.degrees(math.atan2(float(p @ s.D.Y), float(p @ s.D.X))))
+            )
+            if q > 6.6 and not s.al:
                 s.al = 1
                 m = np.mean(s.av, 0)
                 s.uu = float(np.clip(m[0] - 0.9, -0.6, 2.8))
                 s.dth = float(np.clip(math.degrees(math.atan2(s.D.v, s.D.R0 + s.uu)) - m[1], -9, 9))
                 s.ev(t, "tower_offset", u=round(s.uu, 2), turn=round(s.dth, 1))
         if af("open"):
-            an = s.OUT
+            # the pins lie anywhere across the 1.2 wide rails, so the booster may stand close to one arm, and the stop at the tip of that arm then holds its pin
+            # when the transporter pulls away. Look where the booster stands between the arms and turn both until it stands in the middle
+            C = s.__dict__.setdefault("mid", dict(sh=0.0, m=None, n=0, t=t, ok=False))
+            if s.ph == "open":
+                P = lambda b: np.array(d[s.D.r.g[b]]["position"]) - s.D.H
+                a, b = P("b0"), P("b9")
+                w = (P("ptn")[1] + P("pts")[1]) / 2
+                f = (w - a[1]) / (b[1] - a[1])
+                m = float((a + (b - a) * f) @ s.D.Y - (P("ptn") + P("pts")) @ s.D.Y / 2)
+                C["m"] = m if C["m"] is None else C["m"] + (m - C["m"]) * min(1.0, 0.04 / 1.0)
+                moving = any(v.v != 0 for v in s.A.p.values())
+                if moving:
+                    C["t"] = t
+                elif q > 4 and t - C["t"] > 2.5 and not C["ok"]:
+                    if abs(C["m"]) < 0.25 or C["n"] >= 3:
+                        C["ok"] = True
+                        s.ev(t, "tower_clear", off=round(C["m"], 2), turn=round(C["sh"], 1))
+                    else:
+                        C.update(n=C["n"] + 1, t=t, sh=float(np.clip(C["sh"] + math.degrees(C["m"] / 5.9), -13, 13)))
+            an = (s.OUT[0] + C["sh"], s.OUT[1] + C["sh"])
         if af("back"):
             an = (s.rdy, -s.rdy)
         # rails slope towards the tower while they carry the booster: its pins must not walk out to the arm tips
@@ -350,23 +383,43 @@ class TowerSeq:
                 J["ok"] = q
             if t < J["till"]:
                 z = J["z"]
-            # last look before the booster sits down: if its foot hangs beside the stand on average, wait and turn the arms and move the transporter under it
+            # last look before the booster sits down. It hangs like a pendulum of 5.6 s and its foot also moves by .5 when one arm is .1 higher than the other. So stop
+            # well above the locks of the stand, average over whole swings, and turn the arms slowly until the foot hangs over the stand. Closer to the stand
+            # the locks already hold the foot, and turning the arms then makes the whole load swing
             b = np.array(d[s.D.r.g["b0"]]["position"]) - np.array(d[s.D.r.g["stand"]]["position"])
-            gap = b[1]
-            e = np.array([b @ s.D.X, b @ s.D.Y])
-            F = s.__dict__.setdefault("foot", dict(e=e, t=t, n=0, till=-9.0, z=0.0))
-            F["e"] = F["e"] + (e - F["e"]) * min(1.0, (t - F["t"]) / 1.5)
-            F["t"] = t
-            if 2.45 < gap < 3.1 and t > F["till"] and F["n"] < 3 and math.hypot(*F["e"]) > 0.6:
-                F.update(n=F["n"] + 1, till=t + 4.5, z=s.H.p.x)
-                s.uu = float(np.clip(s.uu + F["e"][0], -1.2, 2.8))
-                s.dth = float(np.clip(s.dth - math.degrees(F["e"][1] / s.D.R0), -14, 14))
-                s.ev(
-                    t, "tower_reseat", off=[round(float(v), 2) for v in F["e"]], u=round(s.uu, 2), turn=round(s.dth, 1)
-                )
-            if t < F["till"] and t >= J["till"]:
+            F = s.__dict__.setdefault("foot", dict(z=None, ok=False, n=0, t=t, L=[]))
+            if F["z"] is None and b[1] < 3.75:
+                F.update(z=s.H.p.x, t=t + 1.5, L=[])
+            if F["z"] is not None and not F["ok"] and t >= J["till"]:
                 z = F["z"]
+                if t > F["t"]:
+                    F["L"].append((float(b @ s.D.X), float(b @ s.D.Y)))
+                if t > F["t"] + 5.6:
+                    # it is never let down beside the stand, it stays on the arms instead
+                    e = np.mean(F["L"], 0)
+                    if math.hypot(*e) < 0.35 or F["n"] >= 3 and math.hypot(*e) < 0.9:
+                        F["ok"] = True
+                        s.ev(t, "tower_seat", off=[round(float(v), 2) for v in e])
+                    else:
+                        F.update(n=F["n"] + 1, t=t + 4.0, L=[])
+                        s.uu = float(np.clip(s.uu + e[0], -1.2, 2.8))
+                        s.dth = float(np.clip(s.dth - math.degrees(e[1] / s.D.R0), -14, 14))
+                        s.ev(
+                            t,
+                            "tower_reseat",
+                            off=[round(float(v), 2) for v in e],
+                            u=round(s.uu, 2),
+                            turn=round(s.dth, 1),
+                        )
+                    for v in s.A.p.values():
+                        v.vm = 2.0
+                        v.a = 0.5
         s.H.p.vm = 0.45 if s.ph == "lower" else 0.8
+        s.H.DB = 0.07 if s.ph in ("align", "lower") else 0.14
+        if af("open") and not af("driveout"):
+            for v in s.A.p.values():
+                v.vm = 5.0
+                v.a = 1.2
         ok = [
             s.A.to(cmd, t, d, *an),
             s.H.to(cmd, t, d, z),
@@ -379,9 +432,10 @@ class TowerSeq:
                 q > s.hold and t - getattr(s, "tdn", -9.0) > 4.0
                 if s.ph == "hold"
                 else all(ok)
-                and q > (8 if s.ph == "align" else 3)
+                and q > (10 if s.ph == "align" else 3)
                 and not (s.ph == "align" and q < 20 and s.H.level(d) > 0.3)
                 and not (s.ph == "lower" and z != s.Z)
+                and not (s.ph == "open" and not s.mid["ok"])
             )
         ):
             s.go(t, s.SEQ[i + 1])
