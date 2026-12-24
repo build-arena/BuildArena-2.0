@@ -45,7 +45,12 @@ def prepare(history: list[dict], folder: Path, config: dict) -> dict:
             root = ET.fromstring(xml)
             active = []
             by_guid = {block.guid: block for block in machine.blocks.values()}
+            cameras = {camera.guid for camera in machine.cameras.values()}
             for node in root.find("Blocks"):
+                # Cameras are exported as blocks but are not part of the structure: their
+                # operations stay in the timeline, without geometry of their own.
+                if node.get("guid") in cameras:
+                    continue
                 block = by_guid[node.get("guid")]
                 canonical = copy.deepcopy(node)
                 canonical.set("guid", str(block.local_id))

@@ -34,10 +34,21 @@ FOV_MODES = ("first_person", "custom")
 # the game default at 16:9.
 DEFAULT_VERTICAL_FOV = 41.0
 # The game cycles through cameras that share a key, so each one gets its own.
-CAMERA_KEYS = tuple(f"{group}{digit}" for group in ("Alpha", "Keypad") for digit in (1, 2, 3, 4, 5, 6, 7, 8, 9, 0))
+# The number keys come first, for the player; the joystick keys after them give a
+# large machine (a satellite train, say) room for a camera on every part.
+CAMERA_KEYS = (
+    tuple(f"{group}{digit}" for group in ("Alpha", "Keypad") for digit in (1, 2, 3, 4, 5, 6, 7, 8, 9, 0))
+    + tuple(f"{group}{button}" for group in ("JoystickButton", "Joystick1Button") for button in range(20))
+)
 MAX_ELEVATION = 89.0  # the game clamps here
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+# The game fixes a camera to its block with a trigger sphere of .258 units around the
+# mounting point, and block colliders lie up to .025 units under the face. The
+# sphere shrinks with the camera: below this size it touches nothing, and the
+# camera stays behind where it was built when the machine moves.
+MIN_SIZE = 0.12
+
 _LIMITS = {
     "distance": (0.1, 200.0),
     "fov": (5.0, 120.0),
@@ -46,6 +57,7 @@ _LIMITS = {
     "roll": (-180.0, 180.0),
     "smooth": (0.0, 1.0),
     "predict": (0.0, 10.0),
+    "size": (MIN_SIZE, 1.0),
 }
 _MODE_DEFAULTS = {
     "upright": {"distance": 20.0, "smooth": 0.5},
@@ -87,6 +99,7 @@ class Camera:
     roll: float = 0.0                 # degrees clockwise, as the native slider
     smooth: float | None = None
     predict: float = 0.0
+    size: float = 1.0                 # of the visible camera body; the view does not change
     guid: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def __post_init__(self):
@@ -196,5 +209,5 @@ class Camera:
         return block_node(
             block_id=CAMERA_BLOCK_ID, guid=self.guid,
             transform=transform_node(
-                pos=tuple(face.center.virtual), rot=(quat.x, quat.y, quat.z, quat.w), scale=(1.0, 1.0, 1.0)),
+                pos=tuple(face.center.virtual), rot=(quat.x, quat.y, quat.z, quat.w), scale=(self.size,) * 3),
             data=data)

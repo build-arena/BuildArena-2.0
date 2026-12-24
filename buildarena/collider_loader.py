@@ -12,6 +12,7 @@ Each block entry can contain:
 from __future__ import annotations
 
 import tomllib
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ import numpy as np
 import quaternion as nq
 import trimesh
 
-from .paths import get_block_registry_path, get_collider_dump_path
+from .paths import get_block_authoring_path, get_block_registry_path, get_block_roles_path, get_collider_dump_path
 
 # ── path-keyed caches (dict mutation, no ``global`` needed) ───────────
 _dump_cache: dict[str, dict[int, dict[str, Any]]] = {}
@@ -351,20 +352,29 @@ def _is_noise_collider(*, collider: dict[str, Any]) -> bool:
     return False
 
 
+@lru_cache(maxsize=4)
+def _enabled_by_name(sources: tuple[tuple[str, int], ...]) -> dict[str, bool]:
+    """Enabled flag of every block, read again only when one of the definition files changes.
+
+    Faces are inferred for every block that is added, and parsing all definitions each time took most of the time of a build.
+    """
+    from .definitions_loader import load_runtime_blocks
+
+    return {name: bool(block.get("enabled", True)) for name, block in load_runtime_blocks().items()}
+
+
 def _block_is_enabled(*, block_id: int, block_name: str) -> bool:
     if "unused" in str(block_name).lower():
         return False
 
     try:
-        from .definitions_loader import load_runtime_blocks
-        blocks = load_runtime_blocks()
+        sources = tuple(
+            (str(path), path.stat().st_mtime_ns)
+            for path in (get_block_registry_path(), get_block_roles_path(), get_block_authoring_path())
+        )
+        return _enabled_by_name(sources).get(block_name, True)
     except Exception:
         return True
-
-    if block_name in blocks:
-        return bool(blocks[block_name].get("enabled", True))
-
-    return True
 
 
 _FACE_AREA_THRESHOLD = 1e-4

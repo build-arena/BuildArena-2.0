@@ -107,6 +107,19 @@ class CameraBuildTests(unittest.TestCase):
         self.m.place_camera("extra", "1", self.face("1", (0, 1, 0)), [0, 1, 0])
         self.assertNotIn("extra", self.m.cameras)
 
+    def test_size_scales_the_body_and_leaves_the_view(self):
+        full = self.place("full", distance=12)
+        small = self.place("small", distance=12, size=0.15)
+        scales = [[float(n.find("Transform/Scale").get(axis)) for axis in "xyz"] for n in self.camera_nodes()]
+        np.testing.assert_allclose(scales, [[1, 1, 1], [0.15, 0.15, 0.15]])
+        block = self.m.blocks["1"]
+        for a, b in zip(full.pose(block), small.pose(block)):
+            np.testing.assert_allclose(a, b)
+        # Too big, and too small for the trigger that fixes the camera to its block.
+        for size in (2, 0.05):
+            self.m.place_camera("small", size=size)
+            self.assertEqual(self.m.cameras["small"].size, 0.15)
+
     def test_bad_input_is_refused_and_changes_nothing(self):
         face = self.face("1", (0, 1, 0))
         for kwargs in (

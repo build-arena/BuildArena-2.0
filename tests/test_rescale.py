@@ -176,6 +176,15 @@ class RescaleTests(unittest.TestCase):
                     edges = np.abs(arm.geo.rotation.rot_mat.T @ matrix)
                     np.testing.assert_allclose(np.sort(edges, axis=0), [[0] * 3, [0] * 3, [1] * 3], atol=1e-6)
 
+    def test_beams_are_exported_at_full_length(self):
+        """Without a stated length the game cuts a beam short when anything is within a unit of its end."""
+        for name, length in (("Log", 3), ("Double Wooden Block", 2), ("Wooden Pole", 2)):
+            machine = self.machine()
+            beam = self.attach(machine, min(machine.blocks), (0, 1, 0), name, scale=[.2, .2, .2])
+            node = machine.blocks[beam].to_xml_node()
+            data = next(child for child in node.children if child.tag == "Data")
+            self.assertIn(f'<Integer key="length">{length}</Integer>', data.text)
+
     def test_history_replay(self):
         m, a, _, brace = self.bridge()
         m.rescale_block(a, [1, 1, 3])

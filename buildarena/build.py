@@ -38,6 +38,12 @@ _BLOCK_IDS_FORCING_DEFAULT_SPIN_CAPTION: dict[int, dict[str, Any]] = {
     17: {"axis": [0.0, 0.0, 1.0], "handedness": "left"},  # Circular Saw
 }
 
+# Full length, in grid cells, of the blocks the game can shorten. A save that does not
+# state the length makes the game probe one world unit ahead of the block while loading and
+# cut its last cell off when anything is there, so a finished machine would lose the ends of
+# its beams. The game always saves this value itself.
+_FULL_LENGTH_BY_BLOCK_ID: dict[int, int] = {1: 2, 41: 2, 63: 3}  # Double Wooden Block, Wooden Pole, Log
+
 # Mirrors control/controller_sdk/protocol.py. Tests keep these values aligned.
 TOOLKIT_MOD_ID = "9f0b7f40-7a36-48b7-8b18-7e0fbb5a4e00"
 TOOLKIT_MOD_VERSION = "2.0.9"
@@ -642,6 +648,9 @@ class Block:
             return self.data.format(
                 hold_to_fire="".join(f"<String>{key}</String>" for key in set(self.locomotion['hold_to_fire']))
             )
+        full_length = _FULL_LENGTH_BY_BLOCK_ID.get(int(self.id))
+        if full_length:
+            return f'<Integer key="length">{full_length}</Integer>' + (self.data or "")
         return self.data or ""
 
     def _render_connection_payload(self) -> str:
@@ -1627,11 +1636,12 @@ class Machine:
         roll: float | None = None,
         smooth: float | None = None,
         predict: float | None = None,
+        size: float | None = None,
     ):
         """
         Add an in-game camera, or change one that already has this name.
         A camera is mounted on a face of a block and follows that block during the simulation. It has no
-        collision volume or mass, and the face stays free. A machine can have up to 20 cameras.
+        collision volume or mass, and the face stays free. A machine can have up to 60 cameras.
         The camera sits `distance` units from the center of that face and looks along `look`, straight at it:
         look=[0, 1, 0] films from the south towards the north; look=[-1, 1, -0.5] films from the south-east and above.
         Pick a block that shows the motion you want to follow: the core for the whole machine, a booster for
@@ -1661,6 +1671,8 @@ class Machine:
             smooth (float | None): 0 follows closely, 1 lags far behind. Default 0.5, or 0 in first_person.
                 Use a low value for fast machines
             predict (float | None): custom only, 0 to 10: aim ahead of a moving block
+            size (float | None): Size of the visible camera body, 0.12 to 1 (default). Use a small value on
+                small parts; it does not change the view
 
         Returns:
             str: Where the camera is and what is in its view
@@ -1669,6 +1681,7 @@ class Machine:
         given = {
             "block_id": None if block_id is None else str(block_id), "face": face, "look": look, "mode": mode,
             "distance": distance, "fov": fov, "pan": pan, "tilt": tilt, "roll": roll, "smooth": smooth, "predict": predict,
+            "size": size,
         }
         given = {key: value for key, value in given.items() if value is not None}
         try:
@@ -2006,14 +2019,45 @@ class Machine:
     
     # Save and load full operation history
     def init_full_op_history(self):
+        self._full_history_on_disk = None
         if not os.path.exists(self.full_op_history_path):
             self.operation_history_full = []
         else:
             self.operation_history_full = json.load(open(self.full_op_history_path, 'r', encoding='utf-8'))
     
     def save_full_op_history(self):
+        """Save the full history after an operation.
+
+        Only the new entries are written, in place of the closing bracket. Writing the
+        whole file again each time makes every operation slower than the one before.
+        """
         if not self.write_full_history:
             return
-        os.makedirs(os.path.dirname(self.full_op_history_path), exist_ok=True)
-        with open(self.full_op_history_path, 'w', encoding='utf-8') as f:
-            json.dump(self.operation_history_full, f, indent=2)
+        path = self.full_op_history_path
+        entries = self.operation_history_full
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+
+        saved = 0
+        if self._full_history_on_disk is not None:
+            saved_path, count, size = self._full_history_on_disk
+            if (saved_path == path and 0 < count <= len(entries)
+                    and os.path.exists(path) and os.path.getsize(path) == size):
+                saved = count
+        if saved and saved == len(entries):
+            return
+
+        # The same text as json.dump(entries, indent=2).
+        body = ",\n  ".join(
+            json.dumps(entry, indent=2).replace("\n", "\n  ") for entry in entries[saved:]
+        )
+        closing = "\n]".replace("\n", os.linesep).encode("utf-8")
+        if saved:
+            text = ",\n  " + body
+        else:
+            text = "[\n  " + body if entries else "["
+        data = text.replace("\n", os.linesep).encode("utf-8")
+        with open(path, "r+b" if saved else "wb") as f:
+            if saved:
+                f.seek(-len(closing), os.SEEK_END)
+            f.write(data + (closing if entries else b"]"))
+            self._full_history_on_disk = (path, len(entries), f.tell())
