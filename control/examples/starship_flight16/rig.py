@@ -258,7 +258,8 @@ class RCS:
         """F, tau in body frame"""
         T = np.cross(s.pos - st["cb"], s.d).T
         L = lev or max(np.abs(T).max(), 0.1)
-        A = np.vstack([wF * s.d.T, wT * T / L, 0.02 * np.eye(len(s.tags))])
+        wF = np.broadcast_to(np.asarray(wF, float), (3,))
+        A = np.vstack([wF[:, None] * s.d.T, wT * T / L, 0.02 * np.eye(len(s.tags))])
         b = np.concatenate([wF * np.asarray(F), wT * np.asarray(tau) / L, np.zeros(len(s.tags))])
         f = bounded_lsq(A, b, -s.fmax, s.fmax)
         s.last = f

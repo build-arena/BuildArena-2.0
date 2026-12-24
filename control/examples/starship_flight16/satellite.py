@@ -45,9 +45,8 @@ def states(sats, d):
     m = np.stack([S.m for S in sats])
     M = m.sum(1)
     c = p + off
-    vc = v + np.cross(w, off)
     com = (m[..., None] * c).sum(1) / M[:, None]
-    vel = (m[..., None] * vc).sum(1) / M[:, None]
+    vel = (m[..., None] * v).sum(1) / M[:, None]
     for i, S in enumerate(sats):
         b = S.ib
         R = Rb[i, b]
@@ -94,6 +93,13 @@ class Sat:
         s.b = Body(rig, s.tags, p + "bus")
         s.rcs = RCS(rig, [p + f"t{i}" for i in range(4)], fmax=2.0)
         s.g = rig.g
+        s.th = -9.0
+        s.nt = 0
+        s.set = False
+        s.C = 0.0
+        s.tr = None
+        s.tl = 0.0
+        s.tc = 0.0
         s.wing = 0.0
         s.ang = None
         s.free = False
@@ -116,12 +122,13 @@ class Sat:
             q = d.get(r.g[t])
             if q is None:
                 continue
+            # the game reports the speed of the centre of mass
             P = r.P[t]
             Rb = Rot.from_quat(q["rotation"]) * Rot.from_matrix(P["Rm"]).inv()
             off = Rb.apply(P["center"] - P["origin"])
             m.append(r.mass(t, d))
             c.append(np.array(q["position"]) + off)
-            v.append(np.array(q["velocity"]) + np.cross(q["angular_velocity"], off))
+            v.append(np.array(q["velocity"]))
         m = np.array(m)
         c = np.array(c)
         v = np.array(v)
@@ -161,8 +168,8 @@ class Sat:
             up=(com - CENTER) / np.linalg.norm(com - CENTER),
         )
 
-    def control(s, cmd, st, Rd, wd=None, push=0.0, wn=1.0, wmax=0.35, amax=0.8):
-        """slew to Rd (rotation of the as-built frame) at a bounded rate; push: acceleration along the bus normal"""
+    def control(s, cmd, st, Rd, wd=None, push=0.0, wn=1.0, wmax=0.35, amax=0.8, fy=None):
+        """slew to Rd (rotation of the as-built frame) at a bounded rate; push: acceleration along the bus normal; fy: how strictly that force is kept while the thrusters also turn the satellite"""
         e = rotvec_err(st["R"], Rd)
         n = float(np.linalg.norm(e))
         w = st["wb"]
@@ -172,7 +179,7 @@ class Sat:
         a = a * min(1, amax / max(np.linalg.norm(a), 1e-9))
         tau = st["I"] @ a + np.cross(w, st["I"] @ w)
         F = np.array([0, push * st["M"], 0])
-        s.rcs.emit(cmd, st, F, tau, wF=0.02 if not push else 0.08, dead=0.004)
+        s.rcs.emit(cmd, st, F, tau, wF=(0.02, fy, 0.02) if fy else 0.02 if not push else 0.08, dead=0.004)
         s.err = math.degrees(n)
         return s.err
 

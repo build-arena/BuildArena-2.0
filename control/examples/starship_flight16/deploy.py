@@ -149,7 +149,12 @@ class Deploy:
         )
         if (
             s.S
-            and sum(1 for n_, q_ in s.S.items() if s.mode.get(n_) == "hold" and getattr(q_, "err", 99) < 6) == len(s.S)
+            and sum(
+                1
+                for n_, q_ in s.S.items()
+                if s.mode.get(n_) == "hold" and getattr(q_, "err", 99) < 6 and getattr(q_, "set", False)
+            )
+            == len(s.S)
             and "fin" not in s.__dict__
         ):
             s.fin = t
@@ -193,7 +198,6 @@ class Deploy:
                 m = "phase"
         # orbit normal; the final frame: bus normal up, long side along the track, wings across it
         N_ = np.cross(u, e)
-        RL = Rot.from_matrix(np.stack([-N_, u, np.cross(-N_, u)], 1))
         if m == "phase":
             # two impulse transfer with the Clohessy-Wiltshire equations: aim the bus normal, burn, coast, aim, brake onto the slot
             w = s.o["w"]
@@ -263,7 +267,25 @@ class Deploy:
                     L["ph"] = "coast"
                 elif L["ph"] == "b2" and (dn < 0.035 or (tg < -3.0 and dn < 0.12) or tg < -6.0):
                     S.leg = None
-                    m = "hold" if sp < 0.9 and dn < 0.08 else m
+                    # there is no radial speed now: the right moment for the last burn
+                    if sp < 2.0 and abs(z0) < 0.6 and dn < 0.1:
+                        m = "trim"
+                        S.nt += 1
+                        S.tr = None
+            if (
+                m == "phase"
+                and L["ph"] != "b1"
+                and S.burn is None
+                and abs(y0) < 0.8
+                and abs(x0) < 0.8
+                and abs(z0) < 0.4
+                and vn < 0.1
+                and abs(vz) < 0.04
+            ):
+                S.leg = None
+                m = "trim"
+                S.nt += 1
+                S.tr = None
             if t - s.rel[n] < 60 or n in s.stuck:
                 o = s.loc(d, n)[0]
                 near = -o[2] < 3.2 and np.linalg.norm(o[:2]) < 5
@@ -277,7 +299,7 @@ class Deploy:
             S.xyz = [round(q, 1) for q in (x0, y0, z0, vx, vy, vz)]
             S.sp = sp
             S.control(cmd, st, Rd, push=push, wn=s.wn, wmax=0.65 * s.wn, amax=1.3 * s.wn)
-            if m == "hold" and n in (0, 12, 23):
+            if m == "trim" and n in (0, 12, 23):
                 s.ev(t, f"slot_{n:02d}")
         elif m == "hold":
             # final attitude (bus normal up). The thrusters can now only push radially, which is enough: a radial speed x' changes the along-track speed by -2w x
@@ -295,10 +317,71 @@ class Deploy:
             xd = float(np.clip((0.04 * y0 + 0.4 * vy) / (2 * w), -0.7, 0.7))
             au = float(np.clip(1.0 * (xd - vx) - 3 * w * w * x0 - 2 * w * vy, -0.5, 0.5))
             al = float(st["R"].apply([0, 1, 0]) @ u)
+            # An error C of the angular momentum (written as a speed along the track) must be gone as well: otherwise the slot can only be kept with constant thrust, and the
+            # satellites part as soon as the thrusters stop. The last burn (mode "trim") takes it out; here a lean of up to one degree lets the radial push take the rest
+            C = float(R * (st["vel"] @ el) - r * r * w) / r
+            S.C = C
+            S.tl += 0.2 * (float(np.clip(-1.5 * C / au, -0.017, 0.017) if abs(au) > 0.02 else 0.0) - S.tl)
+            Yh = unit(u + S.tl * e)
             S.sp = S.dist
-            S.control(cmd, st, RL, wd=wo, wn=0.9, push=au / al if al > 0.95 and abs(au) > 0.004 else 0.0)
-            if S.dist > 6.0:
+            S.control(
+                cmd,
+                st,
+                Rot.from_matrix(np.stack([-N_, Yh, np.cross(-N_, Yh)], 1)),
+                wd=wo,
+                wn=0.9,
+                push=au * float(np.clip((1.4 - S.err) / 0.8, 0, 1)) if S.err < 1.4 and abs(au) > 0.004 else 0.0,
+                fy=0.6,
+            )
+            ok = S.err < 2 and t - S.th > 2.5
+            # near both poles of the planet the speed dips by 0.01 for half a second and comes back by itself: only an error that lasts counts
+            if abs(C) < 0.008:
+                S.tc = t
+            S.set = ok and abs(y0) < 0.6 and (t - S.tc < 1.5 or S.nt >= 6)
+            if ok and t - S.tc > 1.5 and abs(vx) < 0.15 and abs(y0) < 1.0 and S.nt < 6:
+                m = "trim"
+                S.nt += 1
+                S.tr = None
+            if S.dist > 9.0:
                 m = "phase"
                 S.leg = None
+                S.nt = 0
+                S.set = False
+        elif m == "trim":
+            # bus normal along the direction of flight: take the last error of the angular momentum out
+            w = s.o["w"]
+            r = s.o["r"]
+            rel = st["com"] - CENTER
+            R = float(np.linalg.norm(rel))
+            ul = rel - (rel @ N_) * N_
+            ul = ul / np.linalg.norm(ul)
+            el = np.cross(ul, N_)
+            el = el if el @ e > 0 else -el
+            C = float(R * (st["vel"] @ el) - r * r * w) / r
+            S.C = C
+            al = float(st["R"].apply([0, 1, 0]) @ el)
+            push = 0.0
+            # the thrusters push both ways: turn to the nearer side
+            if S.tr is None:
+                S.tr = dict(t=t, b=None, sg=1.0 if al > 0 else -1.0)
+            sg = S.tr["sg"]
+            al *= sg
+            if S.tr["b"] is None and al > 0.997 and np.linalg.norm(st["w"] - wo) < 0.04:
+                S.tr["b"] = t
+            if S.tr["b"] is not None:
+                push = sg * float(np.clip(-1.2 * C, -0.4, 0.4)) / max(al, 0.9)
+            S.sp = S.dist
+            S.control(
+                cmd,
+                st,
+                Rot.from_matrix(np.stack([-N_, sg * el, np.cross(-N_, sg * el)], 1)),
+                wd=wo,
+                wn=min(1.2, s.wn),
+                push=push,
+                fy=0.6,
+            )
+            if S.tr["b"] is not None and (abs(C) < 0.0015 or t - S.tr["b"] > 6.0) or t - S.tr["t"] > 15.0:
+                m = "hold"
+                S.th = t
         s.mode[n] = m
         return m
