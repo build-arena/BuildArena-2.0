@@ -5,7 +5,7 @@ events are the ones the controller writes to flight_events.json."""
 
 SHOTS = [
     ("pad_wide", "start", 0.0),
-    ("pad_far", "start", 2.5),
+    ("qd_arm", "umbilical_away", 0.0),
     ("pad_engine", "ignition", 0.0),
     ("pad_low", "liftoff", 0.6),
     ("b_down", "liftoff", 3.0),

@@ -277,6 +277,43 @@ class Drive:
     rev = False
 
 
+class Umbilical:
+    """ship umbilical arm: folds up between the two carriage ropes before the engines start and stays up"""
+
+    UP = 74.0
+    SG = 1
+
+    def __init__(s, rig):
+        s.r = rig
+        s.p = Prof(0.0, 26.0, 20.0)
+        s.t = None
+        s.el = 0.0
+
+    def state(s, d):
+        """elevation of the arm in degrees, measured from its built position and against the tower column"""
+        P = s.r.P
+        c = "col_ne5"
+        R = (Rot.from_quat(d[s.r.g[c]]["rotation"]) * Rot.from_matrix(P[c]["Rm"]).inv()).inv()
+        q = R.apply(np.array(d[s.r.g["qdp"]]["position"]) - np.array(d[s.r.g["qdr"]]["position"]))
+        o = P["qdp"]["origin"] - P["qdr"]["origin"]
+        s.el = (math.degrees(math.atan2(q[1], q[0]) - math.atan2(o[1], o[0])) + 180.0) % 360.0 - 180.0
+        return s.el
+
+    def to(s, cmd, t, d, x):
+        dt = 0.0 if s.t is None else min(0.2, t - s.t)
+        s.t = t
+        el = s.state(d)
+        ok = s.p.go(x, dt)
+        e = s.p.x - el
+        g = s.r.g["qdh"]
+        s.on = x > 0.0 and (not ok or abs(e) > (1.0 if getattr(s, "on", False) else 4.0))
+        w = s.p.v + max(-8.0, min(8.0, 1.2 * e)) if s.on else 0.0
+        cmd.slider(g, "rotation-speed", min(abs(w) / 100.0, 1.2))
+        if s.on:
+            cmd.key(g, "rightKey" if w * s.SG > 0 else "leftKey")
+        return ok and abs(e) < 4.0
+
+
 class TowerSeq:
     """launch tower: arms open for launch, close around the returning booster, then hand it over to the transporter and get ready for the ship"""
 
@@ -305,6 +342,22 @@ class TowerSeq:
         s.t0 = t
         s.ev(t, "tower_" + ph)
 
+    Q = None
+    tq = 1.0
+    qs = 0
+
+    def umbilical(s, cmd, t, d):
+        if s.Q is None:
+            s.Q = Umbilical(s.A.r)
+        go = t >= s.tq
+        ok = s.Q.to(cmd, t, d, s.Q.UP if go else 0.0)
+        if go and s.qs == 0:
+            s.qs = 1
+            s.ev(t, "umbilical_away")
+        if go and ok and s.qs == 1:
+            s.qs = 2
+            s.ev(t, "umbilical_up", el=round(s.Q.el, 1))
+
     # The north arm meets the tower columns at 86 degrees and would tear off its guide rail. At this limit the pins still pass the end stops with a gap of .3
     # when the booster stands .8 off the middle (outclr.py)
     NMAX = 83.5
@@ -320,6 +373,8 @@ class TowerSeq:
     def step(s, cmd, t, d, hp=None, off=9.0, caught=False, down=True):
         if s.ph == "hold" and not down:
             s.tdn = t
+        if "qdh" in s.A.r.P:
+            s.umbilical(cmd, t, d)
         q = t - s.t0
         i = s.SEQ.index(s.ph) if s.ph in s.SEQ else -1
         af = lambda n: i >= s.SEQ.index(n)

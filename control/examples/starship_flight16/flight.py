@@ -27,7 +27,7 @@ from tower import TowerSeq
 EAST = np.array([1.0, 0, 0])
 NORTH = np.array([0, 0, 1.0])
 CFG = dict(
-    t_ign=2.0,
+    t_ign=5.0,
     twr0=1.17,
     twr=1.36,
     pitch_h0=10.0,
@@ -145,6 +145,9 @@ class Flight:
         s.Ti = 0
         s.sepg = None
         s.tw = TowerSeq(rig, -6.1, 66.0, ev=lambda t, n, **k: s.event(t, n, **k)) if "hn0" in P else None
+        # the ship umbilical folds up in the last seconds before ignition
+        if s.tw is not None:
+            s.tw.tq = max(0.6, s.c["t_ign"] - 4.0)
 
     def event(s, t, n, **k):
         s.ev.append(dict(t=round(t, 2), ev=n, **k))

@@ -11,7 +11,7 @@ root in PowerShell, with no other example running:
 uv run python control/examples/starship_flight16/run.py
 ```
 
-This command rebuilds the machine from `machine.json` (4,964 MCP operations, about 10 to 20 minutes), launches Besiege, and
+This command rebuilds the machine from `machine.json` (5,025 MCP operations, about 10 to 20 minutes), launches Besiege, and
 runs the complete automatic controller. Generated machines, logs, and telemetry are saved under `datacache/manual_cases/`.
 
 Append `--edit-before-start` to place cameras before the mission, or `--prepare-only` to rebuild without starting the
@@ -24,7 +24,7 @@ to the launch tower and was caught by its arms 6 min 29 s after liftoff, then lo
 could catch the ship later. The ship reached a circular orbit with one more burn and released 24 Starlink V3 satellites, three
 of them with cameras.
 
-This example flies that sequence on **LONE ORB** with one machine of 1,165 blocks: the stack, the launch tower with its two
+This example flies that sequence on **LONE ORB** with one machine of 1,177 blocks: the stack, the launch tower with its two
 catch arms, and a transporter. One controller flies the booster, the ship, the satellites and the tower at the same time. The
 ship stays in orbit; its own return is not part of the example. Time is compressed: the catch comes about a minute after
 liftoff, and the whole mission takes about 5 minutes of simulation.
@@ -44,11 +44,11 @@ One recorded flight:
 | 37 | Ship engine cutoff |
 | 52 | Booster caught by the tower arms |
 | 52 | Ship in circular orbit |
-| 64 | First three satellites released |
-| 136 | Booster stands on the transporter, transporter leaves |
-| 166 | All 24 satellites released, wings open |
-| 179 | Arms ready for the ship |
-| 220 | 24 satellites on one orbit at equal distances |
+| 65 | First three satellites released |
+| 134 | Booster stands on the transporter, transporter leaves |
+| 162 | All 24 satellites released, wings open |
+| 178 | Arms ready for the ship |
+| 222 | 24 satellites on one orbit at equal distances |
 
 ## Runtime and source map
 
@@ -81,7 +81,25 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
 - **Tower**: four-column lattice with cladding, a counterweight, guide rails and a carriage with two arms. The arms are
   box trusses with four chords, rails for the pins and steel cladding. Six Rope Winches at the top carry the carriage, the arms and the booster, like
   a tower crane.
+- **Ship umbilical arm**: a truss on the tower that reaches to the aft end of the ship. On the real pad it swings away sideways at liftoff.
+  Here the ropes of the catch arms fan out on both sides of it, so it folds up between the two carriage ropes in the last four seconds
+  before ignition and then lies in front of the tower.
 - **Transporter**: eight wheels, a stand for the booster and ten Grabbers that lock it.
+
+The scale is about 1:2 (one unit is two metres). Measured on the built machine, in metres of the real vehicle:
+
+| | Flight 16 | This machine |
+| --- | ---: | ---: |
+| Stack height | 124.4 | 122.6 |
+| Super Heavy with hot stage ring | 72.3 | 73.0 |
+| Starship | 52.1 | 52.5 |
+| Diameter | 9.0 | 8.9 |
+| Booster engines | 33 (3 + 10 + 20) | 33 (3 + 10 + 20) |
+| Ship engines | 3 sea level + 3 vacuum | 3 sea level + 3 vacuum |
+| Nozzle diameter, sea level | 1.3 | 1.28 on the ship, 0.96 on the booster |
+| Nozzle diameter, vacuum | larger, no official figure found | 2.24 (1.75 times the sea-level nozzle) |
+| Grid fins | 3 | 3, at 90, 90 and 180 degrees |
+| Satellites | 24 | 24 |
 
 ## What the blocks showed
 
@@ -101,7 +119,12 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
   when the foot already sits in the locks bends the tower instead.
 - **Brace every column joint up to the load.** The hoist hangs from the last two column pieces. In one of four flights the bare
   joint below them opened while the booster hung on the ropes, and the whole crane head came down. Braces across every joint up
-  to the crown carry the bending moment now, and two long rear stays on each side hold the upper tower back like the stays of a crane.
+  to the crown carry the bending moment now, and three long rear stays on each side hold the upper tower back like the stays of a crane.
+- **Keep thin plates away from the ends of braces.** The end of a brace looks for its partner in a sphere that grows with the size
+  of the brace. The highest southern stay had joined the edge of a cladding plate 0.42 away instead of the column. In all ten
+  measured flights the load of the caught booster pulled this plate off by 0.16 to 0.24 and the stay went slack. Nine of the ten
+  still landed the booster on the transporter, in the other one the tower fell during the turn. Now the side plates end at the inner
+  edge of the rear columns, and a third stay shares the load.
 - **A winch must not answer to the sway of its own tower.** The load bounces on the ropes at about 1 Hz and sways with the tower in
   4 to 6 s. Left alone, both die out within about 6 s. Winches that corrected every movement kept the sway going until joints opened.
   The hoist now stands still while it waits, measures over 8 s and makes up the error once.
@@ -126,27 +149,33 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
   in seven starts in a row, so the runner uses `--reload-sandbox` for this example.
 - **The tower should stand at the height it was saved with.** With the feet 0.028 inside the ground, 4 of 8 starts ended with a burst fuel
   barrel or open joints; at the saved height it was 1 of 8. The sample is small, so this is a tendency and not a proof.
+- **A control step can be long.** The payload lift is almost straight at the ends of its travel. When the computer was busy and a step
+  took more than about 0.1 s, the height profile ran 0.001 past its goal, the inverse kinematics had no solution there, and the
+  controller stopped in the middle of the deployment. The profile now ends exactly at its goal for steps of any length.
 - **Cameras need a size of at least 0.12.** A smaller camera block does not reach the block it sits on and stays behind.
 
 ## Evidence and limitations
 
-- Measured with this machine and the final tower control: in eight of eight flights that left the pad the booster was caught,
-  turned, set down on the transporter (0.07 to 0.32 beside the middle of the stand), driven away, and the arms went back to the
-  ready position. No block was lost. Three of these flights were made with the one-command runner.
-- With the final satellite control (three flights) all 24 satellites were on station 206 to 221 s after liftoff. At the end of the
-  controller they were 9.97 to 10.06 apart (planned: 10), their heights differed by less than 0.1 at an altitude of 677 to 689, and
-  the bus normals pointed up within 0.5 degrees. About 20 s after the controller let go the spacing was still 9.90 to 10.23; before
-  the last change it was 6.3 to 14.7. The attitude does need control: after 20 s without it a bus is about 30 degrees off.
-- The same machine with earlier versions of the tower control completed one transfer out of three. In one flight the north
-  arm levered its guide rail off and the booster got stuck at the drive-out, in the other the arms scraped plates off the booster.
+- Measured with this machine: in five of five flights the booster was caught, turned and set down on the transporter, 0.06 to 0.24
+  beside the middle of the stand, and no block of the tower or the booster was lost. Two of the five ran to the end with all goals
+  reached, one of them with the one-command runner. A third, filmed one was planned to end once the tower was ready for the ship. In
+  the other two the controller stopped after the booster was set down, because of the fault in the payload lift that is described
+  above and corrected now.
+- The rear stays and side plates moved by 0.01 or less in the four of these flights whose block positions were evaluated.
+- The machine before this one had two stays on each side. It landed the booster on the transporter in nine of ten flights.
+- In the two complete flights without filming all 24 satellites were on station 206 and 222 s after liftoff. At the end of the
+  controller they were 9.97 to 10.09 apart (planned: 10), their heights differed by 0.1 at an altitude of 679 and 692, and the bus
+  normals pointed up within 0.5 degrees. About 20 s after the controller let go the spacing was still 9.87 to 10.16. The attitude does
+  need control: after 20 s without it a bus is about 30 degrees off.
 - Earlier builds failed in other ways: 8 of 46 starts collapsed until the decoupler joints were corrected, towers broke under the
   hanging booster, and once the booster fell over at the drive-out. The tower is the most delicate part; if it is damaged, the ship
   and the satellites still finish their flight.
 - The tower stands on the ground by its weight; it is not anchored.
-- The ship quick-disconnect arm of the real tower is left out.
+- The umbilical arm of the ship folds up instead of swinging sideways, and it rises by 14.5 degrees towards the ship. A level arm
+  would come so close to the hull that the search spheres of two skin plates could tie the ship to the tower.
 - The stack still sways a little when the simulation starts. If it leans too far at the planned ignition time, the controller
   waits for it to settle. A start that cannot fly (the stack leans, the hoist ropes do not hold, the engines do not burn) is reported
   within a few seconds, and `run_example.py` starts the simulation again, up to three times. The files of a failed start are kept in
   `failed_start_<n>/`.
-- The full telemetry of 1,165 blocks needs about 17 GB of memory and a few minutes of writing after the flight.
+- The full telemetry of 1,177 blocks needs about 17 GB of memory and a few minutes of writing after the flight.
 - Wing, flap and heat shield panels are flat blocks; the shape is a close replica in outline, not in every detail.

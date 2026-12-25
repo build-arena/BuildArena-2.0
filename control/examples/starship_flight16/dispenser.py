@@ -99,10 +99,13 @@ class Dispenser:
         want = math.copysign(min(vmax, math.sqrt(2 * amax * abs(e)) * 0.9), e) if abs(e) > 1e-4 else 0.0
         s.v += float(np.clip(want - s.v, -amax * dt, amax * dt))
         s.h += s.v * dt
-        if abs(h - s.h) < 2e-3 and abs(s.v) < 0.02:
+        # A long control step must not carry the profile past its goal: the arm is almost straight at the ends of its travel
+        if abs(h - s.h) < 2e-3 and abs(s.v) < 0.02 or (h - s.h) * e < 0:
             s.h = h
             s.v = 0.0
-        J = lambda x: (lambda a: (-(a[0] - s.a0[0]), a[0] - s.a0[0] - a[1] + s.a0[1], a[1] - s.a0[1]))(arm_ik(x))
+        J = lambda x: (lambda a: (-(a[0] - s.a0[0]), a[0] - s.a0[0] - a[1] + s.a0[1], a[1] - s.a0[1]))(
+            arm_ik(max(-0.1095, min(7 * PITCH + 0.1095, x)))
+        )
         w = np.degrees(J(s.h))
         ff = np.degrees(np.array(J(s.h + 0.01)) - np.array(J(s.h - 0.01))) / 0.02 * s.v
         w = w + np.array([0, 0, s.trim])
