@@ -11,7 +11,7 @@ root in PowerShell, with no other example running:
 uv run python control/examples/starship_flight16/run.py
 ```
 
-This command rebuilds the machine from `machine.json` (4,964 MCP operations, about 17 minutes), launches Besiege, and
+This command rebuilds the machine from `machine.json` (4,964 MCP operations, about 10 to 20 minutes), launches Besiege, and
 runs the complete automatic controller. Generated machines, logs, and telemetry are saved under `datacache/manual_cases/`.
 
 Append `--edit-before-start` to place cameras before the mission, or `--prepare-only` to rebuild without starting the
@@ -37,17 +37,18 @@ One recorded flight:
 | T+ (s) | Event |
 | ---: | --- |
 | 0 | Liftoff, 33 engines |
-| 12 | Main engine cutoff |
-| 12 | Hot staging |
+| 13 | Main engine cutoff |
+| 13 | Hot staging |
 | 17 | Boostback burn |
-| 33 | Ship engine cutoff |
-| 33 | Landing burn |
-| 47 | Ship in circular orbit |
+| 34 | Landing burn |
+| 37 | Ship engine cutoff |
 | 52 | Booster caught by the tower arms |
-| 60 | First three satellites released |
-| 145 | Booster stands on the transporter, transporter leaves |
-| 157 | All 24 satellites released, wings open |
-| 188 | Arms ready for the ship |
+| 52 | Ship in circular orbit |
+| 64 | First three satellites released |
+| 136 | Booster stands on the transporter, transporter leaves |
+| 166 | All 24 satellites released, wings open |
+| 179 | Arms ready for the ship |
+| 220 | 24 satellites on one orbit at equal distances |
 
 ## Runtime and source map
 
@@ -73,8 +74,8 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
   barrels above. An open truss on top carries the ship and lets the exhaust out during hot staging. Three grid fins at
   90/90/180 degrees; two pins below them carry the booster on the catch rails.
 - **Starship**: three small sea-level engines and three larger vacuum engines (different sizes by scale), the same two-tank
-  layout, four flaps on the leeward side, and a payload bay with a slot door. The black tiles of the windward side are left
-  out because of their weight.
+  layout, four flaps on the leeward side, and a payload bay with a slot door. 35 large panels over the steel on the windward
+  side and eight on the flaps stand for the heat shield; the thousands of small tiles of the real ship would be too heavy.
 - **Payload**: 24 satellites in eight layers of three on an elevator rack with a three-joint lifting arm. A satellite is a flat
   Ballast with four Steering Thrusters, two folding wings and a camera. Its Decoupler pushes it out through the slot.
 - **Tower**: four-column lattice with cladding, a counterweight, guide rails and a carriage with two arms. The arms are
@@ -113,21 +114,39 @@ Everything is built with the operations of the BuildArena MCP server; `rescale_b
   arm, the end stop of that arm holds its pin when the transporter pulls away, and the booster falls over.
 - **Heavy arms on hinges swing at about 1 Hz.** A stiff servo amplifies this until an arm breaks off. The arms move by feed
   forward and are trimmed on the slow average of the error.
+- **A slot kept by thrust can hide a wrong orbit.** With the bus facing the planet a satellite can only push up and down, and that is
+  enough to stay in its slot, but it cannot change the angular momentum. An error of 0.15 in speed stayed unseen, and 20 s after the
+  controller ended the spacing had grown from 10 to between 6 and 15. Each satellite now turns once into the direction of flight,
+  burns this error away and turns back. The reported block velocity is that of the centre of mass; correcting it once more was wrong.
+- **Rotation is damped, even in orbit.** The spin of a free satellite falls by about 3 percent per second. A satellite that faces the planet has
+  to turn once per orbit, so it needs its thrusters for the attitude all the time.
+- **Unload the scene before the machine is loaded again.** When this machine was loaded into a scene that had already held one,
+  8 of 9 starts ended with a `NullReferenceException` in every physics step (`FuelBlockBehaviour.CheckFuelLines`). The game
+  then stops updating all later blocks: ropes do not hold and engines do not burn. With the scene unloaded first it did not happen
+  in seven starts in a row, so the runner uses `--reload-sandbox` for this example.
+- **The tower should stand at the height it was saved with.** With the feet 0.028 inside the ground, 4 of 8 starts ended with a burst fuel
+  barrel or open joints; at the saved height it was 1 of 8. The sample is small, so this is a tendency and not a proof.
 - **Cameras need a size of at least 0.12.** A smaller camera block does not reach the block it sits on and stays behind.
 
 ## Evidence and limitations
 
-- Measured with this machine and controller (v32): in three of three flights the booster was caught, turned, set down on the
-  transporter (foot 0.07 to 0.16 beside the middle of the stand), driven away, and the arms went back to the ready position. No
-  block was lost. One of these flights is a video recording at a low time scale, the other two ran at normal speed.
-- The satellite train was measured in two long recordings of the same ship on earlier tower builds: 24 satellites 9.97 to 10.04
-  apart (planned: 10), heights within 2.4 of each other at an altitude of 680, attitudes within 0.2 degrees.
+- Measured with this machine and the final tower control: in eight of eight flights that left the pad the booster was caught,
+  turned, set down on the transporter (0.07 to 0.32 beside the middle of the stand), driven away, and the arms went back to the
+  ready position. No block was lost. Three of these flights were made with the one-command runner.
+- With the final satellite control (three flights) all 24 satellites were on station 206 to 221 s after liftoff. At the end of the
+  controller they were 9.97 to 10.06 apart (planned: 10), their heights differed by less than 0.1 at an altitude of 677 to 689, and
+  the bus normals pointed up within 0.5 degrees. About 20 s after the controller let go the spacing was still 9.90 to 10.23; before
+  the last change it was 6.3 to 14.7. The attitude does need control: after 20 s without it a bus is about 30 degrees off.
 - The same machine with earlier versions of the tower control completed one transfer out of three. In one flight the north
   arm levered its guide rail off and the booster got stuck at the drive-out, in the other the arms scraped plates off the booster.
-- Earlier builds failed in other ways: 8 of 46 starts collapsed until the decoupler joints were corrected (0 of 16 in the two builds
-  after that), towers broke under the hanging booster, and once the booster fell over at the drive-out. The tower is the most
-  delicate part; if it is damaged, the ship and the satellites still finish their flight.
+- Earlier builds failed in other ways: 8 of 46 starts collapsed until the decoupler joints were corrected, towers broke under the
+  hanging booster, and once the booster fell over at the drive-out. The tower is the most delicate part; if it is damaged, the ship
+  and the satellites still finish their flight.
 - The tower stands on the ground by its weight; it is not anchored.
 - The ship quick-disconnect arm of the real tower is left out.
 - The stack still sways a little when the simulation starts. If it leans too far at the planned ignition time, the controller
-  waits for it to settle and otherwise reports a scrub; run the example again in that case.
+  waits for it to settle. A start that cannot fly (the stack leans, the hoist ropes do not hold, the engines do not burn) is reported
+  within a few seconds, and `run_example.py` starts the simulation again, up to three times. The files of a failed start are kept in
+  `failed_start_<n>/`.
+- The full telemetry of 1,165 blocks needs about 17 GB of memory and a few minutes of writing after the flight.
+- Wing, flap and heat shield panels are flat blocks; the shape is a close replica in outline, not in every detail.
