@@ -162,7 +162,7 @@ The scale is about 1:2 (one unit is two metres). Measured on the built machine, 
   other two the controller stopped after the booster was set down, because of the fault in the payload lift that is described above
   and corrected now.
 - The rear stays and side plates moved by 0.01 or less in the four of these flights whose block positions were evaluated.
-- The machine before this one had two stays on each side. It landed the booster on the transporter in nine of ten flights.
+- The two machines before this one had two long stays on each side. They landed the booster on the transporter in nine of ten flights.
 - In the three complete flights all 24 satellites were on station 206 to 222 s after liftoff. At the end of the controller they were
   9.97 to 10.09 apart (planned: 10), their heights differed by 0.1 at an altitude of 674 to 692, and the bus normals pointed up
   within 0.5 degrees. About 20 s after the controller let go the spacing was still 9.87 to 10.16. The attitude does need control:
