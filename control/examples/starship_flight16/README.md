@@ -175,14 +175,15 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 
 ## Evidence and limitations
 
-- Measured with this machine: in six of six flights the booster was caught, turned and set down on the transporter, 0.05 to 0.34 beside
-  the middle of the stand, the tower was ready for the ship again 174 to 187 s after liftoff, and no block was lost. Five of them ran
-  until all goals were reached; the sixth, a filmed one, was planned to end once the tower was ready. The axis of the
-  returning booster passed the nearest tower part at a distance of 9.0 to 11.4.
-- In all six flights no engine moved by more than 0.004 against its tank, and the rear stays of the tower by 0.01 or less.
+- Measured with this machine: in seven of seven flights the booster was caught, turned and set down on the transporter, 0.05 to 0.34 beside
+  the middle of the stand, the tower was ready for the ship again 174 to 187 s after liftoff, and no block was lost. Six of them ran
+  until all goals were reached, the last one with the one-command runner at its first start; the seventh, a filmed one, was planned to
+  end once the tower was ready.
+- Measured in the six flights before the runner: the axis of the returning booster passed the nearest tower part at a distance of 9.0 to
+  11.4, no engine moved by more than 0.004 against its tank, and the rear stays of the tower by 0.01 or less.
 - The machine before this one differed only in the launch table. It returned the booster to the tower in four flights and lost it each
   time: twice the tower tipped over because the table did not hold it, and twice the booster hit the tower (the boostback taper above).
-- In the five complete flights all 24 satellites were on station 217 to 264 s after liftoff. Twenty seconds later, when the controller ends,
+- In the six complete flights all 24 satellites were on station 217 to 264 s after liftoff. Twenty seconds later, when the controller ends,
   they were 9.83 to 10.17 apart (planned: 10), their heights differed by up to 0.2 at an altitude of 661 to 688, and the
   bus normals pointed up within 0.4 degrees. About 20 s after the controller let go the spacing was 9.55 to 10.29. The
   attitude does need control: after 20 s without it a bus is about 25 to 40 degrees off.
