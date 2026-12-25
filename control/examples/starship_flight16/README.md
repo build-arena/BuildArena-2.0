@@ -91,17 +91,17 @@ The scale is about 1:2 (one unit is two metres). Measured on the built machine, 
 
 | | Flight 16 | This machine |
 | --- | ---: | ---: |
-| Stack height | 124.4 | 122.6 |
-| Super Heavy with hot stage ring | 72.3 | 73.0 |
-| Starship | 52.1 | 52.5 |
+| Stack height | 124.4 | 122.9 |
+| Super Heavy with hot stage ring | 72.3 | 73.3 |
+| Starship | 52.1 | 54.0 |
 | Diameter | 9.0 | 8.9 |
 | Booster engines | 33 (3 + 10 + 20) | 33 (3 + 10 + 20) |
 | Ship engines | 3 sea level + 3 vacuum | 3 sea level + 3 vacuum |
-| Nozzle diameter, sea level | 1.3 | 1.28 on the ship, 0.96 on the booster |
-| Nozzle diameter, vacuum | close to 2.3 [1] | 2.24 |
-| Vacuum to sea-level nozzle diameter | 1.77 | 1.75 |
-| Engine length, sea level | 3.1 [2] | 2.30 on the ship |
-| Engine length, vacuum | about 4.5, a third-party estimate [3] | 2.96 |
+| Nozzle diameter, sea level | 1.3 | 1.30 on the ship, 1.06 on the booster |
+| Nozzle diameter, vacuum | close to 2.3 [1] | 2.30 |
+| Vacuum to sea-level nozzle diameter | 1.77 | 1.77 |
+| Engine length, sea level | 3.1 [2] | 3.11 on the ship, 2.50 on the booster |
+| Engine length, vacuum | about 4.5, a third-party estimate [3] | 4.51 |
 | Grid fins | 3 | 3, at 90, 90 and 180 degrees |
 | Satellites | 24 | 24 |
 
@@ -112,6 +112,16 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 
 ## What the blocks showed
 
+- **A joint needs depth, not only contact.** A block joins what its end sphere touches at the start, and the simulation starts with a
+  jolt. The beams of the launch table once reached only 0.015 into the legs. The planner still saw a joint, but the upper ring fell off
+  at the start, the table no longer held the tower, and in two flights the tower tipped over as soon as the booster hung on it. The beams now
+  reach 0.15 deep.
+- **Thrust follows the slider about 0.3 s late.** The boostback burn used to end with a short taper, so the engines pushed on after the
+  cut-off by a different amount each time. The landing point moved by up to 15, and with bad luck the booster touched the tower. The taper
+  is now three times as long, the cut-off happens at a small, steady thrust, and the aim point lies further away from the tower.
+- **An engine burns everything in a sphere in front of its nozzle.** The centre is 1.25 and the radius 0.45 times its length scale. The
+  long vacuum engines reach the wooden posts of the hot-staging truss with it. The posts then break off seconds later and fall down
+  together with the booster. The three sea-level engines therefore start first, and the vacuum engines follow when the ship is 5.2 away.
 - **Ropes are cut by sharp blocks.** One touch of a Metal Blade snaps a rope for good, and the skin is made of blades. The arms
   therefore close only when the booster has come down far enough for the ropes to pass it.
 - **A Decoupler joins only what its small trigger really touches.** Its reach is about 0.13 at this scale, and the joint faces
@@ -165,17 +175,15 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 
 ## Evidence and limitations
 
-- Measured with this machine: in six of six flights the booster was caught, turned and set down on the transporter, 0.06 to 0.29
-  beside the middle of the stand, and no block was lost. Three of the six ran to the end with all goals reached, two of them with the
-  one-command runner, each at its first start. A fourth, filmed one was planned to end once the tower was ready for the ship. In the
-  other two the controller stopped after the booster was set down, because of the fault in the payload lift that is described above
-  and corrected now.
-- The rear stays and side plates moved by 0.01 or less in the four of these flights whose block positions were evaluated.
-- The two machines before this one had two long stays on each side. They landed the booster on the transporter in nine of ten flights.
-- In the three complete flights all 24 satellites were on station 206 to 222 s after liftoff. At the end of the controller they were
-  9.97 to 10.09 apart (planned: 10), their heights differed by 0.1 at an altitude of 674 to 692, and the bus normals pointed up
-  within 0.5 degrees. About 20 s after the controller let go the spacing was still 9.87 to 10.16. The attitude does need control:
-  after 20 s without it a bus is about 30 degrees off.
+- Measured with this machine: in three of three test flights the booster was caught, turned and set down on the transporter, the tower was
+  ready for the ship again 184 to 187 s after liftoff, all 24 satellites went on station, and no block was lost. The booster came back past the
+  tower with its axis 9.0 to 10.6 away from the nearest tower part.
+- No engine moved by more than 0.004 against its tank in these flights, and the rear stays of the tower by 0.01 or less.
+- The machine before this one differed only in the launch table. It returned the booster to the tower in four flights and lost it each
+  time: twice the tower tipped over because the table did not hold it, and twice the booster hit the tower (the boostback taper above).
+- In the first test flight the satellites were 9.97 to 10.03 apart 13 s after the last one was on station (planned: 10), their heights
+  differed by less than 0.1 at an altitude of 687, and the bus normals pointed up within 0.2 degrees. The attitude does need
+  control: without it a bus turns away within tens of seconds.
 - Earlier builds failed in other ways: 8 of 46 starts collapsed until the decoupler joints were corrected, towers broke under the
   hanging booster, and once the booster fell over at the drive-out. The tower is the most delicate part; if it is damaged, the ship
   and the satellites still finish their flight.
@@ -187,6 +195,7 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
   within a few seconds, and `run_example.py` starts the simulation again, up to three times. The files of a failed start are kept in
   `failed_start_<n>/`.
 - The full telemetry of 1,177 blocks needs about 17 GB of memory and a few minutes of writing after the flight.
-- The engines are shorter than the real ones, and the nozzles of the booster are smaller. The vacuum engines already reach a little
-  below the skirt; at full length the tanks of the ship would have to move up by about 0.8.
+- The six engines of the ship have the diameter and length of the table. The 33 engines of the booster are smaller than real ones: the
+  collision box of an engine block is square, so twenty of them on the outer ring touch above this size, and each one must also
+  reach the tank and none of its neighbours with its joint sphere. With the full-length vacuum engines the ship is 1.9 m too long.
 - Wing, flap and heat shield panels are flat blocks; the shape is a close replica in outline, not in every detail.

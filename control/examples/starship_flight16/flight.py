@@ -50,13 +50,13 @@ CFG = dict(
     bb_p=1.1,
     flip_w=0.42,
     flip_a=0.22,
-    bb_lead=5.0,
+    bb_lead=15.0,
     landing_decel=7.6,
     brake_a=7.2,
     clear_t=1.2,
     clear_gap=40.0,
     bk=0.1,
-    rvac_gap=2.8,
+    rvac_gap=5.2,
     land_tilt=14.0,
     trim_end=1.6,
     coast_wn=1.2,
@@ -81,6 +81,7 @@ CFG = dict(
     keep_a=0.03,
     catch_pin=(0.0, 42.25, 0.0),
     bb_min=0.07,
+    bb_len=200.0,
     trim_vr=-999.0,
     circ_a=5.0,
     vrf=12.0,
@@ -116,7 +117,7 @@ class Flight:
         s.bt = rig.group("booster")
         s.st = [t for t in rig.group("ship")]
         s.stack = Body(rig, s.bt + s.st, "b3")
-        s.B = Body(rig, s.bt, "b3")
+        s.B = Body(rig, [t for t in s.bt if not t.startswith(("post", "sep"))], "b3")
         s.S = Body(rig, s.st, "s0")
         s.be = Engines(rig, [f"e{i}" for i in range(33)])
         s.sl = ["sl0", "sl1", "sl2"]
@@ -405,10 +406,12 @@ class Flight:
                     s.tb = t
                     s.event(t, "boostback", along=round(along), h=round(st["h"]))
             else:
-                thr = float(np.clip(along / 70, c["bb_min"], 1))
+                # the thrust in the game follows the slider about .3 s late. With a short taper the engines still pushed after the cut-off, by a different amount every
+                # flight, and the landing point moved by up to 15 units, towards the tower. With a long one the cut-off happens at a small, steady thrust
+                thr = float(np.clip(along / c["bb_len"], c["bb_min"], 1))
                 F = st["M"] * 22 * c["bb_p"] * thr * max(0, math.cos(math.radians(min(err * 1.5, 89))))
                 s.be.allocate(st, F, tau, pmax=2.0)
-                if along < c["bb_lead"] or t - s.tb > 14:
+                if along < c["bb_lead"] or t - s.tb > 18:
                     s.bph = "coast"
                     s.tb = t
                     s.event(
@@ -644,8 +647,9 @@ class Flight:
         e = unit(st["vh"]) if np.linalg.norm(st["vh"]) > 5 else unit(EAST - (EAST @ up) * up)
         if s.sph == "hot":
             tau, err = attitude_torque(st, s.sepdir, 0.8)
-            # flames set the wooden posts of the hot-staging truss alight (their joints fail about 5 s later): the vacuum engines sit right above
-            # the posts, so the three sea-level engines start first and the vacuum engines join once the nozzles are clear of the truss
+            # An engine sets fire to everything that burns inside a sphere in front of its nozzle: centre 1.25, radius .45 times its length scale. For the long vacuum
+            # engines that is .93 wide and reaches the wooden posts of the hot-staging truss between them; a burning post breaks off about 5 s later, and in the landing
+            # burn it fell through the booster. So the three sea-level engines start first and the vacuum engines join once this sphere is clear of the truss
             go = "sept" in s.__dict__
             q_ = getattr(s, "bst", None)
             if go and q_:
@@ -665,7 +669,7 @@ class Flight:
             else:
                 s.se.off()
             s.sr.emit(cmd, st, np.zeros(3), tau - s.se.tau)
-            if "sept" in s.__dict__ and t - s.sept > 1.5:
+            if "sept" in s.__dict__ and t - s.sept > 1.5 and (getattr(s, "rvon", False) or t - s.sept > 4.0):
                 s.sph = "burn"
                 s.ts = t
                 s.sdir = st["axis"].copy()
