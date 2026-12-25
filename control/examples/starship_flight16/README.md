@@ -187,6 +187,10 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
   they were 9.83 to 10.17 apart (planned: 10), their heights differed by up to 0.2 at an altitude of 661 to 688, and the
   bus normals pointed up within 0.4 degrees. About 20 s after the controller let go the spacing was 9.55 to 10.29. The
   attitude does need control: after 20 s without it a bus is about 25 to 40 degrees off.
+- Keeping the slot takes a short turn now and then. The thrusters only push along the bus normal, so when the orbit error of a
+  satellite has grown too large, it turns its normal into the direction of flight (up to 88 degrees), burns briefly and turns back. In the two
+  filmed flights that stayed under control for 51 and 64 s after the last satellite was on station this happened three times, for about 8 s
+  each; the distance to the next satellite stayed between 10.00 and 10.37 and the height changed by up to 0.22.
 - Earlier builds failed in other ways: 8 of 46 starts collapsed until the decoupler joints were corrected, towers broke under the
   hanging booster, and once the booster fell over at the drive-out. The tower is the most delicate part; if it is damaged, the ship
   and the satellites still finish their flight.
