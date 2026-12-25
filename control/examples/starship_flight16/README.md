@@ -67,7 +67,8 @@ the machine was saved with) and runs full telemetry at **25 Hz** on LONE ORB.
 
 ## The machine
 
-Everything is built with the operations of the BuildArena MCP server; `rescale_block` makes the shapes.
+Everything is built with the operations of the BuildArena MCP server; `rescale_block` makes the shapes and `place_camera` sets the
+cameras. Both come from pull request 15 (this branch starts at its latest commit, `15b11d1`), and both are recorded in the history.
 
 - **Super Heavy**: 33 Booster blocks in rings of 3, 10 and 20. Inside the steel skin (Metal Blades) sit two separate tanks as
   in the real booster: three large barrels for oxygen around a central downcomer, a common dome, and full width methane
@@ -97,9 +98,17 @@ The scale is about 1:2 (one unit is two metres). Measured on the built machine, 
 | Booster engines | 33 (3 + 10 + 20) | 33 (3 + 10 + 20) |
 | Ship engines | 3 sea level + 3 vacuum | 3 sea level + 3 vacuum |
 | Nozzle diameter, sea level | 1.3 | 1.28 on the ship, 0.96 on the booster |
-| Nozzle diameter, vacuum | larger, no official figure found | 2.24 (1.75 times the sea-level nozzle) |
+| Nozzle diameter, vacuum | close to 2.3 [1] | 2.24 |
+| Vacuum to sea-level nozzle diameter | 1.77 | 1.75 |
+| Engine length, sea level | 3.1 [2] | 2.30 on the ship |
+| Engine length, vacuum | about 4.5, a third-party estimate [3] | 2.96 |
 | Grid fins | 3 | 3, at 90, 90 and 180 degrees |
 | Satellites | 24 | 24 |
+
+SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German Aerospace Center, which takes the figure from Wikipedia
+(2024) and pictures of the engine bay and finds that it fits an expansion ratio of about 100
+([Herberhold et al. 2025](https://doi.org/10.1007/s12567-025-00625-8)). [2] is [Wikipedia](https://en.wikipedia.org/wiki/SpaceX_Raptor),
+[3] is [BYT Engine Sims](https://esim.byt.tools/raptor/how-it-works/).
 
 ## What the blocks showed
 
@@ -178,4 +187,6 @@ The scale is about 1:2 (one unit is two metres). Measured on the built machine, 
   within a few seconds, and `run_example.py` starts the simulation again, up to three times. The files of a failed start are kept in
   `failed_start_<n>/`.
 - The full telemetry of 1,177 blocks needs about 17 GB of memory and a few minutes of writing after the flight.
+- The engines are shorter than the real ones, and the nozzles of the booster are smaller. The vacuum engines already reach a little
+  below the skirt; at full length the tanks of the ship would have to move up by about 0.8.
 - Wing, flap and heat shield panels are flat blocks; the shape is a close replica in outline, not in every detail.
