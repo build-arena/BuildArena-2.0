@@ -37,18 +37,18 @@ One recorded flight:
 | T+ (s) | Event |
 | ---: | --- |
 | 0 | Liftoff, 33 engines |
-| 13 | Main engine cutoff |
-| 13 | Hot staging |
-| 17 | Boostback burn |
-| 34 | Landing burn |
-| 37 | Ship engine cutoff |
-| 52 | Booster caught by the tower arms |
-| 52 | Ship in circular orbit |
-| 65 | First three satellites released |
-| 134 | Booster stands on the transporter, transporter leaves |
-| 162 | All 24 satellites released, wings open |
-| 178 | Arms ready for the ship |
-| 222 | 24 satellites on one orbit at equal distances |
+| 11 | Main engine cutoff |
+| 12 | Hot staging |
+| 16 | Boostback burn |
+| 32 | Ship engine cutoff |
+| 32 | Landing burn |
+| 44 | Ship in circular orbit |
+| 48 | Booster caught by the tower arms |
+| 58 | First three satellites released |
+| 130 | Booster stands on the transporter, transporter leaves |
+| 153 | All 24 satellites released, wings open |
+| 174 | Arms ready for the ship |
+| 217 | 24 satellites on one orbit at equal distances |
 
 ## Runtime and source map
 
@@ -175,15 +175,17 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 
 ## Evidence and limitations
 
-- Measured with this machine: in three of three test flights the booster was caught, turned and set down on the transporter, the tower was
-  ready for the ship again 184 to 187 s after liftoff, all 24 satellites went on station, and no block was lost. The booster came back past the
-  tower with its axis 9.0 to 10.6 away from the nearest tower part.
-- No engine moved by more than 0.004 against its tank in these flights, and the rear stays of the tower by 0.01 or less.
+- Measured with this machine: in six of six flights the booster was caught, turned and set down on the transporter, 0.05 to 0.34 beside
+  the middle of the stand, the tower was ready for the ship again 174 to 187 s after liftoff, and no block was lost. Five of them ran
+  until all goals were reached; the sixth, a filmed one, was planned to end once the tower was ready. The axis of the
+  returning booster passed the nearest tower part at a distance of 9.0 to 11.4.
+- In all six flights no engine moved by more than 0.004 against its tank, and the rear stays of the tower by 0.01 or less.
 - The machine before this one differed only in the launch table. It returned the booster to the tower in four flights and lost it each
   time: twice the tower tipped over because the table did not hold it, and twice the booster hit the tower (the boostback taper above).
-- In the first test flight the satellites were 9.97 to 10.03 apart 13 s after the last one was on station (planned: 10), their heights
-  differed by less than 0.1 at an altitude of 687, and the bus normals pointed up within 0.2 degrees. The attitude does need
-  control: without it a bus turns away within tens of seconds.
+- In the five complete flights all 24 satellites were on station 217 to 264 s after liftoff. Twenty seconds later, when the controller ends,
+  they were 9.83 to 10.17 apart (planned: 10), their heights differed by up to 0.2 at an altitude of 661 to 688, and the
+  bus normals pointed up within 0.4 degrees. About 20 s after the controller let go the spacing was 9.55 to 10.29. The
+  attitude does need control: after 20 s without it a bus is about 25 to 40 degrees off.
 - Earlier builds failed in other ways: 8 of 46 starts collapsed until the decoupler joints were corrected, towers broke under the
   hanging booster, and once the booster fell over at the drive-out. The tower is the most delicate part; if it is damaged, the ship
   and the satellites still finish their flight.
