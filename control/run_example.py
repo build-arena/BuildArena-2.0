@@ -26,6 +26,8 @@ EXAMPLES = {
     "starship_flight14": ("LONE ORB", 25, 0.0, 2400),
     "starship_flight16": ("LONE ORB", 25, 0.0, 3000),
 }
+# examples that unload the scene before their machine is loaded
+FRESH_SCENE = {"transforming_car_aerobatics", "starship_flight16"}
 
 
 @dataclass
@@ -169,7 +171,9 @@ def execute_prepared(example: PreparedExample, *, besiege_data=None, catalog=Non
         args += ["--besiege-data", str(besiege_data)]
     if catalog:
         args += ["--catalog", str(catalog)]
-    if example.name == "transforming_car_aerobatics":
+    # A machine loaded into a used scene can meet blocks of the machine before it. For a large machine that ends in a
+    # NullReferenceException in every physics step, and its ropes and engines never work.
+    if example.name in FRESH_SCENE:
         args += ["--reload-sandbox"]
     if edit_before_start:
         args += ["--edit-before-start"]

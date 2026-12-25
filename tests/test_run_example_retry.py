@@ -57,6 +57,18 @@ class RetryTests(unittest.TestCase):
         self.assertEqual((code, len(calls)), (1, 1))
 
 
+class FreshSceneTests(unittest.TestCase):
+    def arguments(self, name):
+        with tempfile.TemporaryDirectory() as folder:
+            example = run_example.PreparedExample(name, Path(folder) / "m.bsg", Path("c.py"), Path(folder), {}, "X_")
+            with mock.patch("besiege_cli.run.cmd_run", side_effect=lambda args: args):
+                return run_example.execute_prepared(example, native_view=False)
+
+    def test_every_start_of_the_large_machine_unloads_the_scene(self):
+        self.assertTrue(self.arguments("starship_flight16").reload_sandbox)
+        self.assertFalse(self.arguments("rocket_orbit_return").reload_sandbox)
+
+
 class FailedStartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

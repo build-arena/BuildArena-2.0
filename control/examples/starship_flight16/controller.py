@@ -55,7 +55,7 @@ class Cameras:
 def failed_start(t, flight):
     """reason why this start cannot fly, or None
 
-    Now and then the game starts a simulation in which it stops updating blocks (a NullReferenceException in every physics step):
+    In a used scene the game can start a simulation in which it stops updating blocks (a NullReferenceException in every physics step):
     the hoist ropes never hold and the engines never burn.
     """
     log = flight.log
