@@ -1,7 +1,7 @@
 """Camera direction of a time-lapse (runs inside Blender, called by blender_scene.py).
 
 Every shot looks from one fixed side at the part of the machine that grows in it, and glides slowly past the
-work, by default from the top down. The last shot pulls back until the finished machine is in the picture.
+work: it follows the general trend of the building height, and goes from the top down where there is none. The last shot pulls back until the finished machine is in the picture.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import bpy
 from mathutils import Vector
 import numpy as np
 
-from timelapse import jump_frames, split_shots
+from timelapse import glide, jump_frames, split_shots
 
 LENS = 40
 
@@ -86,7 +86,11 @@ def direct(scene, camera, groups, timeline, config):
     steps, plan = timeline["steps"], timeline["timelapse"]
     box = boxes(groups)
     final = set(steps[-1]["active"])
-    cuts = split_shots(work_places(steps, box), plan["shots"])
+    places = work_places(steps, box)
+    if plan.get("cuts"):
+        cuts = [0] + [next(i for i, step in enumerate(steps) if step["step"] >= c) for c in plan["cuts"]]
+    else:
+        cuts = split_shots(places, plan["shots"])
     length = plan["shot_frames"]
     frames = jump_frames(cuts, len(steps), length)
     camera.data.lens = LENS
@@ -111,7 +115,6 @@ def direct(scene, camera, groups, timeline, config):
         for path in ("location", "rotation_quaternion"):
             camera.keyframe_insert(path, frame=frame)
 
-    places = work_places(steps, box)
     for shot, first in enumerate(cuts):
         end = cuts[shot + 1] if shot + 1 < len(cuts) else len(steps)
         before = set(steps[first - 1]["active"]) if first else set()
@@ -123,19 +126,17 @@ def direct(scene, camera, groups, timeline, config):
         width = max(abs(size[0] * math.sin(side)) + abs(size[1] * math.cos(side)), 2.)
         depth = abs(size[0] * math.cos(side)) + abs(size[1] * math.sin(side))
         tall = max(size[2], 1.5)
-        view = max(tall * (.80 if tall > width * .8 else 1.05), width * 1.12 * upright / across)
+        view = max(tall * (.55 if tall > width * 1.5 else .8 if tall > width * .8 else 1.05), width * 1.12 * upright / across)
         distance = view / 2 / upright + depth / 2
-        travel = max(tall - view * .8, 0.) / 2 + view * .07
-        rows = np.arange(end - first)
-        rising = len(rows) > 3 and np.corrcoef(rows, places[first:end, 2])[0, 1] > .5 and tall > view
-        top, bottom = middle + [0, 0, travel], middle - [0, 0, travel]
-        start, stop = (bottom, top) if rising else (top, bottom)
+        from_z, to_z = glide(places[first:end, 2], low[2], high[2], view)
+        rising = to_z > from_z
+        start, stop = np.array([middle[0], middle[1], from_z]), np.array([middle[0], middle[1], to_z])
         a, b = 1 + shot * length, (shot + 1) * length
         samples = max(2, length // 15)
         for i in range(samples + 1):
             u = i / samples
             key(a + (b - a) * u, start * (1 - u) + stop * u, distance, side + math.radians(8) * (u - .5),
-                math.radians((8 + 10 * u) if rising else (18 - 10 * u)))
+                math.radians((7 + 9 * u) if rising else (16 - 9 * u)))
         report.append({"first_frame": a, "first_step": steps[first]["step"], "last_step": steps[end - 1]["step"],
                        "azimuth": round(math.degrees(side), 1), "view_height": round(float(view), 2), "direction": "up" if rising else "down"})
     # the reveal: from the upper part of the machine down and back until all of it is in the picture

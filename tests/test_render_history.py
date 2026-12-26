@@ -10,7 +10,7 @@ import numpy as np
 
 from buildarena.build import Machine
 from buildarena.rendering.history import prepare
-from buildarena.rendering.timelapse import jump_frames, shown_steps, split_shots
+from buildarena.rendering.timelapse import glide, jump_frames, shown_steps, split_shots
 
 CONFIG = {"fps": 30, "step_frames": 1, "intro_frames": 1, "hero_frames": 1, "tail_frames": 1}
 
@@ -71,12 +71,24 @@ class RenderHistoryTests(unittest.TestCase):
 
     def test_shots_change_where_the_work_moves(self):
         places = np.concatenate([np.full((30, 3), 0.), np.full((50, 3), 9.), np.full((20, 3), 4.)])
-        cuts = split_shots(places, 3)
+        cuts = split_shots(places, 3, balance=.01)
         self.assertEqual(cuts, [0, 30, 80])
         frames = jump_frames(cuts, len(places), 60)
         self.assertEqual([frames[i] for i in cuts], [1, 61, 121])
         self.assertEqual(frames, sorted(frames))
         self.assertLessEqual(frames[-1], 180)
+
+    def test_shots_share_the_build_when_the_work_stays_in_one_place(self):
+        cuts = split_shots(np.zeros((90, 3)), 3)
+        self.assertEqual(cuts, [0, 30, 60])
+
+    def test_camera_follows_the_work_and_otherwise_glides_down(self):
+        a, b = glide(np.linspace(0, 40, 50), 0, 40, 20)
+        self.assertLess(a, b)
+        self.assertGreaterEqual(a, 20 * .33 - 1e-6)
+        self.assertLessEqual(b, 40 - 20 * .33 + 1e-6)
+        a, b = glide(np.full(50, 5.), 0, 10, 20)
+        self.assertGreater(a, b)
 
 
 if __name__ == "__main__":

@@ -327,6 +327,8 @@ def parser() -> argparse.ArgumentParser:
     group.add_argument("--timelapse-seconds", type=float, help="Length of the build part; turns the time-lapse on")
     group.add_argument("--timelapse-jumps", type=int, default=400, help="Number of states shown (default 400)")
     group.add_argument("--timelapse-shots", type=int, default=5, help="Number of viewpoints during the build (default 5)")
+    group.add_argument("--timelapse-cuts", type=int, nargs="+", metavar="STEP",
+                       help="First operation of the second and every later viewpoint, instead of the automatic division")
     result.add_argument("--flicker-threshold", type=float, help="Override automatic background outlier threshold")
     return result
 
@@ -346,10 +348,15 @@ def execute(args) -> Path:
     if args.flicker_threshold is not None and (not math.isfinite(args.flicker_threshold) or args.flicker_threshold <= 0):
         raise ValueError("--flicker-threshold must be finite and positive.")
     if args.timelapse_seconds is not None:
+        if args.timelapse_cuts:
+            if sorted(set(args.timelapse_cuts)) != args.timelapse_cuts or not 1 < args.timelapse_cuts[0] <= args.timelapse_cuts[-1] <= len(history):
+                raise ValueError("--timelapse-cuts needs rising operation numbers inside the history.")
+            args.timelapse_shots = len(args.timelapse_cuts) + 1
         frames = round(args.timelapse_seconds * args.fps / max(args.timelapse_shots, 1))
         if args.timelapse_shots < 1 or args.timelapse_jumps < max(2, args.timelapse_shots) or frames < 2:
             raise ValueError("Time-lapse: use a positive length, at least one shot and at least one jump per shot.")
-        config.update(timelapse_jumps=args.timelapse_jumps, timelapse_shots=args.timelapse_shots, timelapse_shot_frames=frames)
+        config.update(timelapse_jumps=args.timelapse_jumps, timelapse_shots=args.timelapse_shots, timelapse_shot_frames=frames,
+                      **({"timelapse_cuts": args.timelapse_cuts} if args.timelapse_cuts else {}))
     source_hash = sha256(history_path)
     folder = (args.output or PROJECT_ROOT / ".local/renders" / f"{history_path.stem}-{source_hash[:10]}").resolve()
     folder.mkdir(parents=True, exist_ok=True)

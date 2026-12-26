@@ -24,30 +24,32 @@ def shown_steps(history: list[dict], jumps: int) -> list[int]:
     return chosen
 
 
-def split_shots(places: np.ndarray, shots: int, shortest: float = .06) -> list[int]:
+def split_shots(places: np.ndarray, shots: int, balance: float = .15) -> list[int]:
     """Cut the build where the work moves on to another place.
 
     places: one row per jump, the mean position of the blocks it adds (no NaN). Returns the first jump of each shot.
-    The cuts minimise the spread of the places inside the shots (optimal one-dimensional segmentation).
+    The cuts minimise the spread of the places inside the shots (optimal one-dimensional segmentation); balance is
+    the price of shots that hold much more or much less than their share of the build.
     """
     places = np.asarray(places, float)
     n = len(places)
     shots = max(1, min(shots, n))
-    least = max(1, min(int(round(shortest * n)), n // shots))
     total = np.vstack([np.zeros(places.shape[1]), np.cumsum(places, 0)])
     square = np.concatenate([[0.], np.cumsum((places ** 2).sum(1))])
+    whole = max(square[n] - (total[n] ** 2).sum() / n, 1e-9)
 
-    def spread(a, b):  # sum of squared distances to the mean of rows a..b-1, for an array of starts a
+    def price(a, b):  # relative spread of rows a..b-1 plus the balance term, for an array of starts a
         count = b - a
-        return square[b] - square[a] - ((total[b] - total[a]) ** 2).sum(-1) / count
+        spread = square[b] - square[a] - ((total[b] - total[a]) ** 2).sum(-1) / count
+        return spread / whole + balance / shots * (count * shots / n - 1) ** 2
 
     best = np.full((shots + 1, n + 1), np.inf)
     origin = np.zeros((shots + 1, n + 1), int)
     best[0, 0] = 0
     for k in range(1, shots + 1):
-        for b in range(k * least, n + 1):
-            starts = np.arange((k - 1) * least, b - least + 1)
-            cost = best[k - 1, starts] + spread(starts, b)
+        for b in range(k, n + 1):
+            starts = np.arange(k - 1, b)
+            cost = best[k - 1, starts] + price(starts, b)
             i = int(np.argmin(cost))
             best[k, b], origin[k, b] = cost[i], starts[i]
     cuts, b = [], n
@@ -55,6 +57,23 @@ def split_shots(places: np.ndarray, shots: int, shortest: float = .06) -> list[i
         b = int(origin[k, b])
         cuts.append(b)
     return cuts[::-1]
+
+
+def glide(heights: np.ndarray, low: float, high: float, view: float) -> tuple[float, float]:
+    """Height of the picture centre at the start and at the end of a shot.
+
+    The camera follows the general trend of the work. Where there is none it glides a little from the top down.
+    """
+    slope, start = np.polyfit(np.arange(len(heights)), heights, 1) if len(heights) > 2 else (0., float(np.mean(heights)))
+    a, b = start, start + slope * (len(heights) - 1)
+    inner_low, inner_high = low + view * .33, high - view * .33
+    if inner_low > inner_high:
+        inner_low = inner_high = (low + high) / 2
+    a, b = float(np.clip(a, inner_low, inner_high)), float(np.clip(b, inner_low, inner_high))
+    if abs(b - a) < view * .12:
+        middle = (a + b) / 2
+        a, b = middle + view * .06, middle - view * .06
+    return a, b
 
 
 def jump_frames(cuts: list[int], jumps: int, frames_per_shot: int) -> list[int]:

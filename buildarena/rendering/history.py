@@ -81,7 +81,7 @@ def prepare(history: list[dict], folder: Path, config: dict) -> dict:
                     final_block_count=len(machine.blocks), global_spawn_y=0.0)
     if shown is not None:
         timeline["timelapse"] = {"shots": config["timelapse_shots"], "shot_frames": config["timelapse_shot_frames"],
-                                 "operations": len(history)}
+                                 "operations": len(history), "cuts": config.get("timelapse_cuts")}
     temporary = folder / "timeline.json.tmp"
     temporary.write_text(json.dumps(timeline, indent=2), encoding="utf-8")
     temporary.replace(folder / "timeline.json")
