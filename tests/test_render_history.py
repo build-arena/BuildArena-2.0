@@ -6,8 +6,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import numpy as np
+
 from buildarena.build import Machine
 from buildarena.rendering.history import prepare
+from buildarena.rendering.timelapse import jump_frames, shown_steps, split_shots
 
 CONFIG = {"fps": 30, "step_frames": 1, "intro_frames": 1, "hero_frames": 1, "tail_frames": 1}
 
@@ -49,6 +52,31 @@ class RenderHistoryTests(unittest.TestCase):
         timeline = prepare(self.recorded(build), self.folder, CONFIG)
         self.assertEqual([step["op"] for step in timeline["steps"]], ["start", "place_camera", "remove_camera"])
         self.assertEqual([step["block_count"] for step in timeline["steps"]], [1, 1, 1])
+
+    def test_timelapse_shows_some_states_and_always_the_finished_machine(self):
+        def build(machine):
+            for _ in range(4):
+                last = max(machine.blocks, key=int)
+                face = next(key for key, face in machine.blocks[last].faces.items() if face.sticky)
+                machine.attach_block_to(last, face, "Ballast")
+            machine.place_camera(name="chase", block_id="1", face="A", look=[0, 1, 0])
+
+        history = self.recorded(build)
+        config = dict(CONFIG, timelapse_jumps=3, timelapse_shots=1, timelapse_shot_frames=30)
+        timeline = prepare(history, self.folder, config)
+        self.assertEqual([step["step"] for step in timeline["steps"]], shown_steps(history, 3))
+        self.assertEqual(timeline["steps"][-1]["step"], len(history))
+        self.assertEqual(timeline["steps"][-1]["block_count"], timeline["final_block_count"])
+        self.assertEqual(timeline["timelapse"]["operations"], len(history))
+
+    def test_shots_change_where_the_work_moves(self):
+        places = np.concatenate([np.full((30, 3), 0.), np.full((50, 3), 9.), np.full((20, 3), 4.)])
+        cuts = split_shots(places, 3)
+        self.assertEqual(cuts, [0, 30, 80])
+        frames = jump_frames(cuts, len(places), 60)
+        self.assertEqual([frames[i] for i in cuts], [1, 61, 121])
+        self.assertEqual(frames, sorted(frames))
+        self.assertLessEqual(frames[-1], 180)
 
 
 if __name__ == "__main__":
