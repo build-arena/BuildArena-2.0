@@ -79,9 +79,10 @@ class Deploy:
 
     def step(s, cmd, t, d, ship):
         if s.t0 is None:
-            r = ship["r"]
+            # (the round orbit with the same period: the ship does not drift away from it)
             u = ship["up"]
             e = unit(ship["vh"])
+            r = 1 / (2 / ship["r"] - float(ship["vel"] @ ship["vel"]) / GM)
             s.o = dict(t=t, r=r, u=u, e=e, w=math.sqrt(GM / r) / r, n=np.cross(u, e))
             s.t0 = t
             s.te = t

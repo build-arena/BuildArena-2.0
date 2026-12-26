@@ -25,6 +25,7 @@ from rig import (
 from ship_return import ShipReturn
 from tower import TowerSeq
 
+
 EAST = np.array([1.0, 0, 0])
 NORTH = np.array([0, 0, 1.0])
 CFG = dict(
@@ -81,14 +82,15 @@ CFG = dict(
     lat_i=0.1,
     coast_k=0.4,
     keep_w=0.15,
-    keep_a=0.03,
+    keep_a=0.06,
+    trim_a=0.07,
     catch_pin=(0.0, 42.25, 0.0),
     bb_min=0.07,
     bb_len=200.0,
     trim_vr=-999.0,
     circ_a=5.0,
     vrf=12.0,
-    seco_h=596.0,
+    seco_h=612.0,
     dep_wait=6.0,
     lean_max=0.55,
     lean_wait=9.0,
@@ -618,6 +620,10 @@ class Flight:
         return tau, best[1]
 
     # ---------------------------------------------------------------- ship
+    def circ_acc(s, st, vt):
+        """acceleration for the insertion burn: four fifths of what six engines really give at this speed, the rest is left for steering"""
+        return 0.8 * 0.945 * 6 * engine_force(2.0, vt) / st["M"]
+
     def ship(s, t, d, cmd):
         c = s.c
         st = s.S.state(d)
@@ -667,22 +673,23 @@ class Flight:
                 s.ts = t
                 s.sdir = st["axis"].copy()
             return
-        # insertion burn with the three sea level engines, close to level: reach circular speed with no climb rate left
+        # insertion burn with all six engines (at this speed one engine gives only half its thrust), close to level: reach circular speed with no climb rate left
         if s.sph == "circ":
             r = st["r"]
             vt = float(st["vel"] @ e)
             vc = math.sqrt(GM / r)
             g = grav(r) - vt * vt / r
-            am = c["circ_a"] * min(1, (t - s.ts) / 0.5)
-            fm = 3 * engine_force(2.0, vt) / st["M"]
-            am = min(am, 0.92 * fm)
+            am = min(c["circ_a"] * min(1, (t - s.ts) / 0.5), s.circ_acc(st, vt))
             dv = vc - vt
-            tgo = max(dv / max(am, 0.1), 0.4)
-            th = math.asin(float(np.clip((g / 2 - st["vr"] / tgo) / max(am, 0.1), -0.5, 0.5)))
+            sn = 0.0
+            for _ in range(2):
+                tgo = max(dv / max(am * math.sqrt(1 - sn * sn), 0.1), 0.4)
+                sn = float(np.clip((g / 2 - st["vr"] / tgo) / max(am, 0.1), -0.7, 0.7))
+            th = math.asin(sn)
             want = math.cos(th) * e + math.sin(th) * up
             ac = float(np.clip(dv / 0.35, 0, am))
             tau, err = attitude_torque(st, want, 1.0)
-            s.se.allocate(st, st["M"] * ac, tau, active=np.array([True] * 3 + [False] * 3))
+            s.se.allocate(st, st["M"] * ac / 0.945, tau)
             s.sr.emit(cmd, st, np.zeros(3), tau - s.se.tau)
             L.update(err=round(err, 1), dv=round(dv, 2))
             if dv < 0.04 or t - s.ts > 25:
@@ -742,13 +749,19 @@ class Flight:
         wo = np.cross(st["com"] - CENTER, st["vel"]) / st["r"] ** 2
         tau, err = track_torque(st, e, wo)
         L["err"] = round(err, 1)
-        s.sr.emit(cmd, st, s.keep(t, st) if s.sph == "deploy" else np.zeros(3), tau)
+        # the steering thrusters take out what is left of the climb rate, so that the orbit is round
+        if s.sph == "orbit":
+            v = np.array([-st["vr"], math.sqrt(GM / st["r"]) - float(st["vel"] @ e)])
+            a = 1.5 * v * min(1, c["trim_a"] / max(1.5 * np.linalg.norm(v), 1e-9))
+            s.sr.emit(cmd, st, st["R"].inv().apply(a[0] * up + a[1] * e) * st["M"], tau)
+        else:
+            s.sr.emit(cmd, st, s.keep(t, st) if s.sph == "deploy" else np.zeros(3), tau)
         if s.sph == "coast":
             vt = float(st["vel"] @ e)
             g = grav(st["r"]) - vt * vt / st["r"]
             dv = math.sqrt(GM / st["r"]) - vt
             L["tca"] = round(st["vr"] / max(g, 0.05), 1)
-            if st["vr"] / max(g, 0.05) < 0.5 * dv / c["circ_a"] + 0.3 and L["sf"] > 1:
+            if st["vr"] / max(g, 0.05) < 0.5 * dv / min(c["circ_a"], s.circ_acc(st, vt)) and L["sf"] > 1:
                 s.sph = "circ"
                 s.ts = t
                 s.event(t, "insertion_burn", h=round(st["h"]), vt=round(vt, 1), dv=round(dv, 1))
@@ -758,6 +771,7 @@ class Flight:
                 and t - s.ts > c["dep_wait"]
                 and err < 1.5
                 and np.linalg.norm(st["wb"] - st["R"].inv().apply(wo)) < 0.03
+                and (abs(st["vr"]) < 0.05 or t - s.ts > 20.0)
                 and "q00_bus" in s.r.g
             ):
                 s.sph = "deploy"

@@ -8,6 +8,7 @@ from arc import ac, coast, solve
 from nav import elements, snap_plan
 from rig import CENTER, Engines, GM, attitude_torque, dens, grav, track_torque, unit
 
+
 EAST = np.array([1.0, 0, 0])
 NORTH = np.array([0, 0, 1.0])
 UP = np.array([0, 1.0, 0])

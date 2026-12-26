@@ -139,11 +139,11 @@ class Body:
             s.lost.update(bad)
             print("   lost", [s.tags[i] for i in bad][:8], flush=True)
             return s.state(d)
-        # attitude: mass weighted average rotation is robust to local vibration
-        try:
-            R = rel.mean(weights=m)
-        except Exception:
-            pass
+        # attitude: mass weighted average rotation is robust to local vibration. Doors, lifting arms and the loose empty rack turn against the hull and are left out
+        # (with them the ship believed to be 3 degrees off, which is a third of the tilt it flies with above the arms)
+        near = (rel * R.inv()).magnitude() < 0.1
+        if near.sum() > 0.3 * len(ok):
+            R = rel[near].mean(weights=m[near])
         com = (m[:, None] * c).sum(0) / M
         vel = (m[:, None] * vc).sum(0) / M
         cb = (m[:, None] * s.C[ok]).sum(0) / M
