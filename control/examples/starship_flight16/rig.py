@@ -69,25 +69,12 @@ class Rig:
             p["tag"] = t
         s.g = {t: p["guid"] for t, p in s.P.items()}
         s.ballast = {t: v["mass"] for t, v in s.extra.get("settings", {}).items() if "mass" in v}
-        # the game makes an armour plate a part of the block it joins: it has no body and no telemetry of its own, so its mass is booked on that block
+        # The game makes an armour plate a part of the block it joins: it has no body, no telemetry and no mass of its own. (Measured on a turn of the ship without thrust:
+        # its centre of mass lies where the other parts put it, and it answers to the engines as if the plates weighed nothing.)
         s.carried = {}
-        mate = {}
-        for j in s.extra.get("joints", []):
-            a, b = j[:2]
-            if (
-                a in s.P
-                and b in s.P
-                and s.P[a]["id"] in (24, 29, 32)
-                and s.P[b]["id"] not in (24, 29, 32)
-                and (
-                    a not in mate
-                    or np.linalg.norm(s.P[b]["center"] - s.P[a]["center"])
-                    < np.linalg.norm(s.P[mate[a]]["center"] - s.P[a]["center"])
-                )
-            ):
-                mate[a] = b
-        for a, b in mate.items():
-            s.carried[b] = s.carried.get(b, 0.0) + s.P[a]["mass"]
+        for p in s.P.values():
+            if p["id"] in (24, 29, 32):
+                p["mass"] = 0.0
         # a fuel line hangs loosely between two engines and turns as it likes: it says nothing about the attitude of the rocket, so it is left out of the bodies
         # and its mass is booked on the engine it feeds
         s.loose = {t for t, p in s.P.items() if p["id"] == 96}

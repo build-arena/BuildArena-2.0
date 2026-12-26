@@ -22,9 +22,9 @@ from flight import Flight  # noqa: E402
 from rig import Rig  # noqa: E402
 from shots import SHOTS  # noqa: E402
 
-MAX_DURATION = 330.0  # seconds of simulation
-END_HOLD = 20.0  # seconds after the last goal
-GOALS = {"tower_ready", "constellation_ready"}
+MAX_DURATION = 480.0  # seconds of simulation
+END_HOLD = 12.0  # seconds after the last goal
+GOALS = {"booster_parked", "constellation_ready", "ship_shutdown"}
 
 
 class Cameras:

@@ -319,7 +319,7 @@ class TowerSeq:
 
     SEQ = ("hold", "drivein", "slew", "align", "lower", "open", "driveout", "back", "ready")
 
-    def __init__(s, rig, XH, TH, ZLOW=-3.3, OUTA=(82, 48), ready=22.0, hold=3.0, ev=None):
+    def __init__(s, rig, XH, TH, ZLOW=-3.3, OUTA=(82, 48), ready=45.0, hold=3.0, ev=None):
         s.A = Arms(rig, v=5.0, a=1.2)
         s.H = Hoist(rig)
         s.H.arms = s.A
@@ -345,6 +345,14 @@ class TowerSeq:
     Q = None
     tq = 1.0
     qs = 0
+    # the booster waits here, well away from the tower, while the ship comes in
+    PARK = 60.0
+    pk = 0
+
+    def fast(s, v, a):
+        for p in s.A.p.values():
+            p.vm = v
+            p.a = a
 
     def umbilical(s, cmd, t, d):
         if s.Q is None:
@@ -367,7 +375,8 @@ class TowerSeq:
 
     def closed(s):
         return (
-            s.ph == "close" and max(abs(sum(q) / 2 - g) for q, g in ((s.A.q["n"], s.GAP), (s.A.q["s"], -s.GAP))) < 2.5
+            s.ph in ("close", "close2")
+            and max(abs(sum(q) / 2 - g) for q, g in ((s.A.q["n"], s.GAP), (s.A.q["s"], -s.GAP))) < 2.5
         )
 
     def step(s, cmd, t, d, hp=None, off=9.0, caught=False, down=True):
@@ -389,7 +398,21 @@ class TowerSeq:
             s.A.p["n"].vm = s.A.p["s"].vm = 5.0
             s.A.p["n"].a = s.A.p["s"].a = 1.2
             s.go(t, "hold")
-        an = dict(park=(s.op, -s.op), track=(14.0, -14.0)).get(s.ph, (s.GAP, -s.GAP))
+        # second catch: the ship. It stays on the arms
+        # (the tiles make the ship a little thicker than the booster)
+        if s.ph == "ready" and hp is not None and hp < 11:
+            s.GAP = 3.0
+            s.fast(14.0, 14.0)
+            s.go(t, "track2")
+        if s.ph == "track2" and hp < 2.6 and off < 0.9:
+            s.fast(9.0, 14.0)
+            s.go(t, "close2")
+        if s.ph == "close2" and caught:
+            s.fast(5.0, 1.2)
+            s.go(t, "hold2")
+        if s.ph[-1] == "2":
+            i = -1
+        an = dict(park=(s.op, -s.op), track=(14.0, -14.0), track2=(14.0, -14.0)).get(s.ph, (s.GAP, -s.GAP))
         if af("slew"):
             an = (s.TH + s.dth + s.GAP, s.TH + s.dth - s.GAP)
         if s.ph == "align":
@@ -428,9 +451,9 @@ class TowerSeq:
         if af("back"):
             an = (s.rdy, -s.rdy)
         # rails slope towards the tower while they carry the booster: its pins must not walk out to the arm tips
-        s.H.tip0 = 0.22 if i >= 0 and not af("open") else 0.0
+        s.H.tip0 = 0.22 if (i >= 0 and not af("open")) or s.ph == "hold2" else 0.0
         z = s.Z if af("lower") and not af("back") else 0.0
-        u = 20.0 if (not af("drivein") or af("driveout")) else s.uu
+        u = s.PARK if af("back") or s.ph[-1] == "2" else 20.0 if (not af("drivein") or af("driveout")) else s.uu
         # the load stands 24 units high on a short wheel base: pull away gently
         if s.ph == "driveout" and s.D.p is not None:
             s.D.p.vm = 1.4
@@ -488,8 +511,14 @@ class TowerSeq:
         ok = [
             s.A.to(cmd, t, d, *an),
             s.H.to(cmd, t, d, z),
-            (s.D.to(cmd, t, d, u) if af("drivein") else s.D.state(d) or True),
+            (s.D.to(cmd, t, d, u) if af("drivein") or s.ph[-1] == "2" else s.D.state(d) or True),
         ]
+        if u == s.PARK:
+            if ok[2] and not s.pk:
+                s.pk = 1
+                s.ev(t, "booster_parked", u=round(s.D.u, 1))
+            # the arms get ready for the ship while the transporter still drives
+            ok[2] = True
         if (
             i >= 0
             and s.ph != "ready"

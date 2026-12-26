@@ -6,7 +6,7 @@ import re
 import numpy as np
 
 from deploy import Deploy
-from nav import elements, local
+from nav import elements, local, snap_plan
 from rig import (
     Body,
     CENTER,
@@ -22,14 +22,17 @@ from rig import (
     track_torque,
     unit,
 )
+from ship_return import ShipReturn
 from tower import TowerSeq
 
 EAST = np.array([1.0, 0, 0])
 NORTH = np.array([0, 0, 1.0])
 CFG = dict(
     t_ign=5.0,
-    twr0=1.17,
-    twr=1.42,
+    twr0=1.26,
+    ret_late=150.0,
+    ret_min=0.0,
+    twr=1.53,
     pitch_h0=5.0,
     pitch_h1=230.0,
     pitch_max=50.0,
@@ -93,21 +96,6 @@ CFG = dict(
 )
 
 
-def snap_plan(T, N=17):
-    """minimum snap path from (position, speed, acceleration, jerk) to rest at the origin in T seconds: matrices that give its snap and its acceleration at N times from those four values"""
-    d = lambda n, k, q: math.prod(range(n - k + 1, n + 1)) * q ** (n - k) if n >= k else 0.0
-    F = np.diag([1.0, 1.0, 0.5, 1 / 6])
-    A = np.array([[d(n, k, T) for n in range(4, 8)] for k in range(4)])
-    B = np.array([[d(n, k, T) for n in range(4)] for k in range(4)]) @ F
-    C = np.vstack([F, -np.linalg.solve(A, B)])
-    q = np.linspace(0, T, N)
-    return (
-        T,
-        np.array([[d(n, 4, x) for n in range(8)] for x in q]) @ C,
-        np.array([[d(n, 2, x) for n in range(8)] for x in q]) @ C,
-    )
-
-
 class Flight:
     def __init__(s, rig, cfg=None, ship_load=0.0):
         s.c = dict(CFG)
@@ -127,7 +115,7 @@ class Flight:
         s.sr = RCS(rig, [t for t in s.st if t.startswith("sr")])
         s.btk = [t for t in s.bt if re.fullmatch(r"b\d+", t)]
         s.bcap = 100.0 * len(s.btk)
-        s.stk = [t for t in s.st if re.fullmatch(r"s\d+", t)]
+        s.stk = [t for t in s.st if re.fullmatch(r"s\d+|lockp\d+", t)]
         s.ph = "hold"
         s.bph = "-"
         s.sph = "-"
@@ -146,6 +134,7 @@ class Flight:
         s.Ti = 0
         s.sepg = None
         s.tw = TowerSeq(rig, -6.1, 66.0, ev=lambda t, n, **k: s.event(t, n, **k)) if "hn0" in P else None
+        s.ret = ShipReturn(s) if "spin0" in P and s.tw is not None else None
         # the ship umbilical folds up in the last seconds before ignition
         if s.tw is not None:
             s.tw.tq = max(0.6, s.c["t_ign"] - 4.0)
@@ -180,8 +169,11 @@ class Flight:
             s.booster(t, d, cmd)
             s.ship(t, d, cmd)
         if s.tw is not None:
-            hp = getattr(s, "hp", None)
-            s.tw.step(cmd, t, d, hp=hp, off=getattr(s, "offn", 9.0), caught="cap" in s.__dict__, down=s.bph == "caught")
+            hp, off, cap = getattr(s, "hp", None), getattr(s, "offn", 9.0), "cap" in s.__dict__
+            # the tower is free again: now it looks out for the ship
+            if s.sph == "return" and s.tw.ph not in s.tw.SEQ[:-1]:
+                hp, off, cap = s.ret.hp, s.ret.off, s.ret.cap is not None
+            s.tw.step(cmd, t, d, hp=hp, off=off, caught=cap, down=s.bph == "caught")
             s.log["T"] = dict(
                 ph=s.tw.ph,
                 x=round(s.tw.H.p.x, 2),
@@ -191,7 +183,7 @@ class Flight:
                 u=round(s.tw.D.u, 1),
             )
         s.be.emit(cmd)
-        s.se.emit(cmd)
+        (s.ret.en if s.sph == "return" else s.se).emit(cmd)
         return cmd
 
     # ---------------------------------------------------------------- stack
@@ -741,6 +733,11 @@ class Flight:
                     vr=round(st["vr"], 1),
                 )
             return
+        if s.sph == "return":  # the satellites keep their places by themselves, the ship flies home
+            s.dep.step(cmd, t, d, st)
+            L["D"] = s.dep.log
+            s.ret.step(t, d, cmd, st, L)
+            return
         s.se.off()
         wo = np.cross(st["com"] - CENTER, st["vel"]) / st["r"] ** 2
         tau, err = track_torque(st, e, wo)
@@ -770,3 +767,15 @@ class Flight:
             if s.sph == "deploy":
                 s.dep.step(cmd, t, d, st)
                 L["D"] = s.dep.log
+                # home as soon as the train stands, the bay door is shut and the tower has put the booster aside
+                if (
+                    s.ret is not None
+                    and s.dep.done
+                    and t - s.dep.td > 8.0
+                    and s.dep.D.door < 4.0
+                    and ("fin" in s.dep.__dict__ or t - s.dep.td > c["ret_late"])
+                    and s.tw.ph == "ready"
+                    and t >= c["ret_min"]
+                ):
+                    s.sph = "return"
+                    s.ts = t
