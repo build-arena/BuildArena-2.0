@@ -114,8 +114,8 @@ uv run --extra render python scripts/render_history.py your_history.json --outpu
 A machine with some thousand operations does not suit the default film: every step needs frames, and the place of work is small while the camera circles the whole site. `--timelapse-seconds` turns on a second mode:
 
 - All operations are replayed, but only `--timelapse-jumps` states are shown (default 400), evenly spread over the build. The last one is always the finished machine.
-- The build is divided into `--timelapse-shots` parts (default 5) where the work moves on to another place. Every part gets the same time on screen.
-- Each part has one fixed viewpoint, chosen so that the fewest standing blocks hide the work. The camera glides slowly past it from the top down, or from the bottom up where the structure itself grows upwards.
+- The build is divided into `--timelapse-shots` parts (default 5) where the work moves on to another place. Every part gets the same time on screen. `--timelapse-cuts` sets the division by hand (first operation of the second and every later part).
+- Each part has one fixed viewpoint, chosen so that the fewest standing blocks hide the work. The camera glides slowly along with the height of the work, and from the top down where the work stays at one height.
 - The hero time is a reveal: the camera moves down and back until the whole machine is in the picture.
 
 ```powershell
