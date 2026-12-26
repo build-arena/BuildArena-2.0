@@ -440,7 +440,7 @@ class TowerSeq:
             lag = s.H.height(d, "cb0") - s.H.p.x
             J = s.__dict__.setdefault("jam", dict(n=0, till=-9.0, z=0.0))
             # the booster stands on the transporter and is locked to it: lifting now would lift both
-            seat = d[s.D.r.g["b0"]]["position"][1] - d[s.D.r.g["stand"]]["position"][1] < 2.25
+            seat = d[s.D.r.g["b0"]]["position"][1] - d[s.D.r.g["stand"]]["position"][1] < 2.70
             if t > J["till"] and lag > 0.28 and not seat and q - J.get("ok", 0.0) > 5.0 and J["n"] < 3:
                 J.update(n=J["n"] + 1, till=t + 3.2, z=max(s.H.h.values()) + 0.25)
                 s.ev(t, "tower_unjam")
@@ -453,7 +453,7 @@ class TowerSeq:
             # the locks already hold the foot, and turning the arms then makes the whole load swing
             b = np.array(d[s.D.r.g["b0"]]["position"]) - np.array(d[s.D.r.g["stand"]]["position"])
             F = s.__dict__.setdefault("foot", dict(z=None, ok=False, n=0, t=t, L=[]))
-            if F["z"] is None and b[1] < 3.75:
+            if F["z"] is None and b[1] < 4.20:
                 F.update(z=s.H.p.x, t=t + 1.5, L=[])
             if F["z"] is not None and not F["ok"] and t >= J["till"]:
                 z = F["z"]

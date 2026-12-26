@@ -29,16 +29,16 @@ NORTH = np.array([0, 0, 1.0])
 CFG = dict(
     t_ign=5.0,
     twr0=1.17,
-    twr=1.36,
-    pitch_h0=10.0,
+    twr=1.42,
+    pitch_h0=5.0,
     pitch_h1=230.0,
     pitch_max=50.0,
     pitch_exp=0.8,
-    pitch_rate=5.0,
+    pitch_rate=6.0,
     pitch_acc=2.0,
     stack_wn=0.7,
     meco_fuel=0.40,
-    meco_h=290.0,
+    meco_h=284.0,
     orbit_h=600.0,
     vt1=75.0,
     hot_lead=0.5,
@@ -50,7 +50,7 @@ CFG = dict(
     bb_p=1.1,
     flip_w=0.42,
     flip_a=0.22,
-    bb_lead=15.0,
+    bb_lead=22.0,
     landing_decel=7.6,
     brake_a=7.2,
     clear_t=1.2,
@@ -89,7 +89,7 @@ CFG = dict(
     dep_wait=6.0,
     lean_max=0.55,
     lean_wait=9.0,
-    asc_pmax=2.7,
+    asc_pmax=2.0,
 )
 
 
@@ -488,6 +488,9 @@ class Flight:
             sh = (1 - x_ * x_ * (3 - 2 * x_)) * (1 - 0.35 * float(np.clip(q_ / 1.2, 0, 1)))
             s.be.off()
             if sh > 0.02 and s.tw is not None and t - s.cap < Ts + 0.4:
+                if "dn5" not in s.__dict__:
+                    s.dn5 = 1
+                    s.event(t, "step_down", hp=round(hp, 2))
                 # keep holding the position over the rails while the engines still carry
                 f_ = max(0.0, sh * st["M"] * g * 0.97 - st["M"] * 4 * st["vr"])
                 vd = off * 0.5
@@ -539,11 +542,9 @@ class Flight:
             av = max(g + 1.5 * (vz - vd_) + s.ez, 4.0)
         tau, err = s.lateral(t, st, tgt, av)
         L["T"] = round(err, 1)
-        act = s.inner if hp > 30 else np.array([i < 3 or (3 <= i < 13 and i % 2 == 1) for i in range(33)])
-        if hp < 30 and "dn5" not in s.__dict__:
-            s.dn5 = 1
-            s.event(t, "step_down", hp=round(hp, 1))
-        s.be.allocate(st, st["M"] * av / max(float(st["axis"] @ up), 0.7), tau, active=act, wf=c["lat_f"])
+        # The thirteen inner engines brake and hover. With the full size engines the booster is a fifth heavier, and eight of them at full thrust exceed its weight by just an
+        # eighth: too little to stop a sink rate over the rails. The step down to eight comes when the arms take over the weight
+        s.be.allocate(st, st["M"] * av / max(float(st["axis"] @ up), 0.7), tau, active=s.inner, wf=c["lat_f"])
         s.br.emit(cmd, st, np.zeros(3), tau - s.be.tau)
         if hp < 0.75 and np.linalg.norm(off) < 0.8 and (s.tw is None or s.tw.closed()):
             s.tlow = getattr(s, "tlow", t)

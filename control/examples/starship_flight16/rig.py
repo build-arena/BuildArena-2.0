@@ -69,6 +69,32 @@ class Rig:
             p["tag"] = t
         s.g = {t: p["guid"] for t, p in s.P.items()}
         s.ballast = {t: v["mass"] for t, v in s.extra.get("settings", {}).items() if "mass" in v}
+        # the game makes an armour plate a part of the block it joins: it has no body and no telemetry of its own, so its mass is booked on that block
+        s.carried = {}
+        mate = {}
+        for j in s.extra.get("joints", []):
+            a, b = j[:2]
+            if (
+                a in s.P
+                and b in s.P
+                and s.P[a]["id"] in (24, 29, 32)
+                and s.P[b]["id"] not in (24, 29, 32)
+                and (
+                    a not in mate
+                    or np.linalg.norm(s.P[b]["center"] - s.P[a]["center"])
+                    < np.linalg.norm(s.P[mate[a]]["center"] - s.P[a]["center"])
+                )
+            ):
+                mate[a] = b
+        for a, b in mate.items():
+            s.carried[b] = s.carried.get(b, 0.0) + s.P[a]["mass"]
+        # a fuel line hangs loosely between two engines and turns as it likes: it says nothing about the attitude of the rocket, so it is left out of the bodies
+        # and its mass is booked on the engine it feeds
+        s.loose = {t for t, p in s.P.items() if p["id"] == 96}
+        for t in s.loose:
+            L = [(b if a == t else a) for a, b, *_ in s.extra.get("joints", []) if t in (a, b)]
+            if L:
+                s.carried[L[-1]] = s.carried.get(L[-1], 0.0) + s.P[t]["mass"]
         Cmd.base = {
             (s.g[t], q): float(x) for t, v in s.extra.get("settings", {}).items() for q, x in v.items() if t in s.g
         }
@@ -78,7 +104,7 @@ class Rig:
 
     def mass(s, t, d=None):
         p = s.P[t]
-        m = s.ballast.get(t, p["mass"])
+        m = s.ballast.get(t, p["mass"]) + s.carried.get(t, 0.0)
         if p["id"] in FUELM:
             cap = 100.0 if p["id"] == 99 else 10.0
             q = cap
@@ -91,7 +117,7 @@ class Rig:
 class Body:
     def __init__(s, rig, tags, ref):
         s.r = rig
-        s.tags = list(tags)
+        s.tags = [t for t in tags if t not in rig.loose]
         s.ref = ref
         s.Rs = Rot.from_matrix(np.stack([rig.P[t]["Rm"] for t in s.tags])).inv()
         s.C = np.stack([rig.P[t]["center"] for t in s.tags])
