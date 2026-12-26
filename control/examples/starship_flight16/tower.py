@@ -369,6 +369,7 @@ class TowerSeq:
     # The north arm meets the tower columns at 86 degrees and would tear off its guide rail. At this limit the pins still pass the end stops with a gap of .3
     # when the booster stands .8 off the middle (outclr.py)
     NMAX = 83.5
+    TMAX = 6.5
     # each arm stays this far open while it carries the booster. Fully closed, the arms leave .1 to .3 beside the steel skin, and a swaying booster scrapes its plates off;
     # the pins still lie on the whole width of the rails
     GAP = 2.0
@@ -417,15 +418,28 @@ class TowerSeq:
             an = (s.TH + s.dth + s.GAP, s.TH + s.dth - s.GAP)
         if s.ph == "align":
             # the pins never land exactly in the middle: look where the booster really hangs, turn the arms and drive the transporter until both agree
+            # but first bring both arm tips to the same height: .1 between them moves the foot of the booster by .5, and arms that turn too far after it tear the ropes of the south arm
+            H = s.H
+            V = s.__dict__.setdefault("lev", dict(t=None, m=None, d=None, l=t))
+            x = H.height(d, "ptn") - H.height(d, "pts")
+            V["d"] = x if V["d"] is None else V["d"] + (x - V["d"]) * min(1.0, (t - V["l"]) / 1.5)
+            V["l"] = t
+            if V["t"] is None and (q > 4 if V["m"] is None else t > V["m"]):
+                if V["m"] is not None and abs(V["d"]) < 0.09 or q > 26:
+                    V["t"] = t
+                    s.ev(t, "tower_level", tips=round(V["d"], 2))
+                else:
+                    V["m"] = t + 5.0
+                    H.wait.update({w: t - 0.01 for w in H.wait})
             p = np.array(d[s.D.r.g["b0"]]["position"]) * 0.8 + np.array(d[s.D.r.g["b9"]]["position"]) * 0.2 - s.D.H
-            q > 1 and s.av.append(
-                (float(p @ s.D.X) - s.D.R0, math.degrees(math.atan2(float(p @ s.D.Y), float(p @ s.D.X))))
-            )
-            if q > 6.6 and not s.al:
+            ql = t - V["t"] if V["t"] is not None else 0.0
+            if ql > 1:
+                s.av.append((float(p @ s.D.X) - s.D.R0, math.degrees(math.atan2(float(p @ s.D.Y), float(p @ s.D.X)))))
+            if ql > 6.6 and not s.al:
                 s.al = 1
                 m = np.mean(s.av, 0)
                 s.uu = float(np.clip(m[0] - 0.9, -0.6, 2.8))
-                s.dth = float(np.clip(math.degrees(math.atan2(s.D.v, s.D.R0 + s.uu)) - m[1], -9, 9))
+                s.dth = float(np.clip(math.degrees(math.atan2(s.D.v, s.D.R0 + s.uu)) - m[1], -9, s.TMAX))
                 s.ev(t, "tower_offset", u=round(s.uu, 2), turn=round(s.dth, 1))
         if af("open"):
             # the pins lie anywhere across the 1.2 wide rails, so the booster may stand close to one arm, and the stop at the tip of that arm then holds its pin
@@ -491,7 +505,7 @@ class TowerSeq:
                     else:
                         F.update(n=F["n"] + 1, t=t + 4.0, L=[])
                         s.uu = float(np.clip(s.uu + e[0], -1.2, 2.8))
-                        s.dth = float(np.clip(s.dth - math.degrees(e[1] / s.D.R0), -14, 14))
+                        s.dth = float(np.clip(s.dth - math.degrees(e[1] / s.D.R0), -14, s.TMAX))
                         s.ev(
                             t,
                             "tower_reseat",
@@ -527,7 +541,7 @@ class TowerSeq:
                 if s.ph == "hold"
                 else all(ok)
                 and q > (10 if s.ph == "align" else 3)
-                and not (s.ph == "align" and q < 20 and s.H.level(d) > 0.3)
+                and not (s.ph == "align" and (not s.al or t - s.lev["t"] < 10.0 or q < 20 and s.H.level(d) > 0.3))
                 and not (s.ph == "lower" and z != s.Z)
                 and not (s.ph == "open" and not s.mid["ok"])
             )
