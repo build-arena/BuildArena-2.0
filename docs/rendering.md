@@ -109,6 +109,21 @@ A short preview command still replays every operation in the input:
 uv run --extra render python scripts/render_history.py your_history.json --output .local/render-preview --width 640 --height 360 --samples 16 --step-seconds 0.1 --intro-seconds 0.2 --hero-seconds 1 --tail-seconds 0.2
 ```
 
+### Time-lapse for very large machines
+
+A machine with some thousand operations does not suit the default film: every step needs frames, and the place of work is small while the camera circles the whole site. `--timelapse-seconds` turns on a second mode:
+
+- All operations are replayed, but only `--timelapse-jumps` states are shown (default 400), evenly spread over the build. The last one is always the finished machine.
+- The build is divided into `--timelapse-shots` parts (default 5) where the work moves on to another place. Every part gets the same time on screen.
+- Each part has one fixed viewpoint, chosen so that the fewest standing blocks hide the work. The camera glides slowly past it from the top down, or from the bottom up where the structure itself grows upwards.
+- The hero time is a reveal: the camera moves down and back until the whole machine is in the picture.
+
+```powershell
+uv run --extra render python scripts/render_history.py control/examples/starship_flight16/machine.json --fps 60 --samples 16 --timelapse-seconds 37 --timelapse-jumps 480 --timelapse-shots 5 --hero-seconds 7 --tail-seconds 0
+```
+
+No frame is dropped in this mode, and there are no step subtitles; `validation.json` lists the shots with their step ranges.
+
 ## What automatic deflicker detects
 
 The detector targets **transient EEVEE ground-shadow spots and ghost artifacts**. It reduces frames to 240 x 135, excludes the model using the projected bounds of all historical geometry over a complete orbit, and measures the background on either side. A brightness percentile over a 15-frame window provides the reference; spatial smoothing and local darkening statistics identify outliers. Broad and narrow models use different smoothing scales. Thresholds are selected from the score distribution without hardcoded machine names or frame numbers.

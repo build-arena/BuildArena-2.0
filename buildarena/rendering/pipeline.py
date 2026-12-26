@@ -292,6 +292,25 @@ def postprocess(folder: Path, config: dict, timeline: dict, scene: dict, stage) 
     return report
 
 
+def encode_timelapse(folder: Path, config: dict, timeline: dict, scene: dict, stage) -> dict:
+    """Fixed viewpoints have no moving background, and every state is meant to change at once: no frame is dropped."""
+    import imageio_ffmpeg
+
+    ffmpeg, count = imageio_ffmpeg.get_ffmpeg_exe(), scene["frame_count"]
+    stage("encoding_final", f"Encode {count} frames showing {len(timeline['steps'])} states of {scene['operations']} operations")
+    temporary = folder / "animation.encoding.mp4"
+    run([ffmpeg, "-y", "-framerate", str(config["fps"]), "-start_number", "1", "-i", str(folder / "frames/frame_%04d.png"),
+         "-frames:v", str(count), "-c:v", "libx264", "-threads", "8", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
+         "-movflags", "+faststart", str(temporary)], folder / "encode_final.log")
+    stage("validating", "Decode every output frame")
+    report = validate_video(ffmpeg, temporary, count, config)
+    report.update(mode="timelapse", config_sha256=config_digest(config), build_steps=scene["operations"],
+                  states_shown=len(timeline["steps"]), shots=scene["shots"], output=str(folder / "animation.mp4"))
+    temporary.replace(folder / "animation.mp4")
+    write_json(folder / "validation.json", report)
+    return report
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("history_json", type=Path, help="Complete valid-only build-history JSON")
@@ -303,6 +322,11 @@ def parser() -> argparse.ArgumentParser:
         result.add_argument(f"--{key}", type=int, default=default)
     for key, default in [("step", .5), ("intro", 1.5), ("hero", 24), ("tail", 1.5), ("orbit", 24)]:
         result.add_argument(f"--{key}-seconds", type=float, default=default)
+    group = result.add_argument_group("time-lapse", "For machines of some thousand operations: only a few hundred states are shown, "
+                                      "from fixed viewpoints that glide slowly past the work, most of them from the top down.")
+    group.add_argument("--timelapse-seconds", type=float, help="Length of the build part; turns the time-lapse on")
+    group.add_argument("--timelapse-jumps", type=int, default=400, help="Number of states shown (default 400)")
+    group.add_argument("--timelapse-shots", type=int, default=5, help="Number of viewpoints during the build (default 5)")
     result.add_argument("--flicker-threshold", type=float, help="Override automatic background outlier threshold")
     return result
 
@@ -321,6 +345,11 @@ def execute(args) -> Path:
         config[key + "_frames"] = round(value * args.fps)
     if args.flicker_threshold is not None and (not math.isfinite(args.flicker_threshold) or args.flicker_threshold <= 0):
         raise ValueError("--flicker-threshold must be finite and positive.")
+    if args.timelapse_seconds is not None:
+        frames = round(args.timelapse_seconds * args.fps / max(args.timelapse_shots, 1))
+        if args.timelapse_shots < 1 or args.timelapse_jumps < max(2, args.timelapse_shots) or frames < 2:
+            raise ValueError("Time-lapse: use a positive length, at least one shot and at least one jump per shot.")
+        config.update(timelapse_jumps=args.timelapse_jumps, timelapse_shots=args.timelapse_shots, timelapse_shot_frames=frames)
     source_hash = sha256(history_path)
     folder = (args.output or PROJECT_ROOT / ".local/renders" / f"{history_path.stem}-{source_hash[:10]}").resolve()
     folder.mkdir(parents=True, exist_ok=True)
@@ -389,7 +418,10 @@ def execute(args) -> Path:
                 (folder / "source_validation.json").unlink(missing_ok=True)
                 run([blender, "--background", str(scene_path), "--python-exit-code", "1", "--python",
                      str(PACKAGE / "blender_render.py")], folder / "render.log")
-            postprocess(folder, config, timeline, scene, stage)
+            if config.get("timelapse_jumps"):
+                encode_timelapse(folder, config, timeline, scene, stage)
+            else:
+                postprocess(folder, config, timeline, scene, stage)
             stage("complete", str(folder / "animation.mp4"))
             return folder / "animation.mp4"
         except BaseException as error:
