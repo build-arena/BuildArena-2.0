@@ -1472,10 +1472,10 @@ class Machine:
     def shift_block(self, block_id: Union[str, int], shift_real: List):
         """
         Shift a block by a specified offset. 
-        Particularly useful for adjusting the position of a block after it is attached, when another attachment attempt is failed due to overlap.
+        Use it to fine-tune a block after it is attached, for example when an attachment fails due to overlap, or to carry a block to a distant place. Only this block moves; blocks mounted on it stay where they are.
         
         Args:
-            shift_real (List[float]): Offset vector [x, y, z] in the 3D space,each offset should be in the range of [-0.5, 0.5], too much offset will cause the block to be detached from its base block.
+            shift_real (List[float]): Offset vector [x, y, z] in the 3D space, relative to where the block is now. More than about 0.5 usually takes the block off its base block. That is allowed, but only overlap is checked, not contact: make sure that the block touches another block at its new place or is tied to one with connect_blocks, or it falls off in the game.
             
         Returns:
             None
