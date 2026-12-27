@@ -119,7 +119,7 @@ A machine with some thousand operations does not suit the default film: every st
 - The hero time is a reveal: the camera moves down and back until the whole machine is in the picture.
 
 ```powershell
-uv run --extra render python scripts/render_history.py control/examples/starship_flight16/machine.json --fps 60 --samples 16 --timelapse-seconds 37 --timelapse-jumps 480 --timelapse-shots 5 --hero-seconds 7 --tail-seconds 0
+uv run --extra render python scripts/render_history.py control/examples/starship_flight14/machine.json --fps 60 --samples 16 --timelapse-seconds 20 --timelapse-jumps 120 --timelapse-shots 4 --hero-seconds 5 --tail-seconds 0
 ```
 
 No frame is dropped in this mode, and there are no step subtitles; `validation.json` lists the shots with their step ranges.

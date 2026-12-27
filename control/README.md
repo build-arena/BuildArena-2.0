@@ -80,6 +80,13 @@ the default tail time is 20 simulation seconds. `--prepare-only` rebuilds withou
 No BSG, runtime JSON, telemetry, report, or video is generated in example folders.
 No CLI screen recording or camera follow is enabled.
 
+An example's `mission.py` holds its `ENVIRONMENT` and `CLEAR_PREFIX`. Two more settings are optional:
+
+- `SPAWN_Y`: the spawn height the machine was saved with. Without it the runner works out a height that leaves a small gap below the lowest block.
+- `START_ATTEMPTS`: how often the simulation may be started. The runner starts again only when the controller wrote
+  `failed_start.json` (`{"reason": "..."}`) into the run directory; the files of that start are kept in `failed_start_<n>/`.
+  Any other failure ends the run at once.
+
 The shuttle's geometry comes entirely from its MCP history. Its final native
 hinge limits and blade flips are applied during preparation; hardware roles and
 measured servo calibration are rebound by Build ID to the rebuilt GUIDs. The
