@@ -214,8 +214,8 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 
 ## Evidence and limitations
 
-- Measured with this machine: in the last six complete flights, two of them without and the others with filming, both stages came back to the tower,
-  all 24 satellites were released and none of the 1,559 blocks was lost. At the moment of the catch the booster was 0.13 to 0.15 and the ship 0.24 to 0.35
+- Measured with this machine: in the last seven complete flights in a row, four of them with filming and the last one started with the command above on a freshly rebuilt machine, both stages came back to the tower,
+  all 24 satellites were released and none of the 1,559 blocks was lost. At the moment of the catch the booster was 0.04 to 0.15 and the ship 0.18 to 0.35
   beside the planned point, both sinking at no more than 0.25 per second and tilted by at most 0.6 degrees.
 - All 24 satellites were on station 217 to 241 s after liftoff. From 20 s later until the end of the flight, about 190 s, they stayed 9.4 to 10.6 apart in the flight
   shown in the table and in one more (planned: 10), at an altitude of 656 and 648. The bus normals pointed up within 0.2 degrees (median); a satellite that corrects its orbit turns by up to 90 degrees for a few seconds.
