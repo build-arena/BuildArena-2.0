@@ -24,9 +24,10 @@ EXAMPLES = {
     "transforming_car_aerobatics": ("BARREN EXPANSE", 25, 3.0, 600),
     "shuttle_booster_recovery": ("LONE ORB", 25, 0.0, 1700),
     "starship_flight14": ("LONE ORB", 25, 0.0, 2400),
+    "starship_flight16": ("LONE ORB", 25, 0.0, 3000),
 }
 # examples that unload the scene before their machine is loaded
-FRESH_SCENE = {"transforming_car_aerobatics"}
+FRESH_SCENE = {"transforming_car_aerobatics", "starship_flight16"}
 
 
 @dataclass
