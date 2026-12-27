@@ -260,6 +260,18 @@ cd control
 uv run python -m besiege_cli --help
 ```
 
+### Advanced building
+
+Besides attaching blocks face to face, an agent can rescale them, carry them far
+from their mount with `shift_block`, and use temporary blocks that it removes
+later. Human players build large machines in the same way.
+
+One rule keeps this legitimate: **every block after the Starting Block starts on
+an existing block, and is then only moved, turned or scaled relative to where it
+is.** No build tool sets the absolute position or angle of a block. `shift_block`
+checks overlap but not contact, so the builder has to make sure that a moved block
+is joined to something at its new place.
+
 ### Rescaling blocks
 
 `rescale_block(block_id, scale)` sets a block's size along its own X, Y and Z
@@ -275,8 +287,8 @@ axis, blade length, rolling radius) and where it points now.
   original block. Only the surface scales, so mounted blocks stay close enough
   for the game to joint them. Read real sizes from `solid size`: a Single Wooden
   Block is 0.8 wide, so x5 gives 4.0.
-- Size does not change strength. In game tests a larger Booster, Flying Block, Wing
-  or Balloon had the same mass and the same thrust or lift as the original.
+- Size does not add strength. In game tests a larger Booster and Flying Block moved
+  the same as the original; Wing and Balloon differed by a few percent at most.
 - Connectors take one number, their thickness. Both ends stay on their faces.
 
 To run a tool session without scaling, pass a `--tools-config` file with
