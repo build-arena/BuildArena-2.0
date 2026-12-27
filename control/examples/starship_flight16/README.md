@@ -25,7 +25,7 @@ with one more burn and released 24 Starlink V3 satellites, three of them with ca
 and the emptied tower caught it as well ([timeline](https://www.starbaseevents.com/flights/16),
 [report](https://spaceflightnow.com/2026/12/22/double-catch-historic-milestone-for-spacexs-revolutionary-starship-launcher/)).
 
-This example flies that sequence on **LONE ORB** with one machine of 1,559 blocks: the stack, the launch tower with its two
+This example flies that sequence on **LONE ORB** with one machine of 1,559 blocks (1,499 parts and 60 cameras, which the game also counts as blocks): the stack, the launch tower with its two
 catch arms, and a transporter. One controller flies the booster, the ship, the satellites and the tower at the same time. At the end the
 booster stands on the transporter 60 units away from the tower, the ship hangs on the arms, and the satellites follow each other on one orbit.
 Time is compressed: the booster is caught about a minute after liftoff, and the whole mission takes about five and a half minutes of simulation.
