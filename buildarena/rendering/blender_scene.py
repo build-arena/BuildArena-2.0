@@ -185,7 +185,9 @@ for frame, step in zip(step_frame, timeline['steps']):
 scene.timeline_markers.new('FINAL / REVEAL' if timelapse else 'FINAL / 360 DEGREE HERO ORBIT', frame=build_end + 1)
 
 # Verify every historical state and ensure the machine never receives animation transforms.
-for frame, step in zip(step_frame, timeline['steps']):
+# In a short time-lapse several states can fall on one frame; only the last of them is visible there.
+visible_steps = dict(zip(step_frame, timeline['steps']))
+for frame, step in visible_steps.items():
     scene.frame_set(frame)
     visible = {guid for guid, objs in groups.items() if any(not o.hide_render for o in objs)}
     assert visible == set(step['active']), (step['step'], visible.symmetric_difference(step['active']))
@@ -203,7 +205,7 @@ if timelapse:
     if min(min(p.x, p.y) for p in inside) < 0 or max(max(p.x, p.y) for p in inside) > 1:
         raise RuntimeError('The finished machine does not fit into the last picture.')
     verification = {
-        'mode': 'timelapse', 'operations': timeline['timelapse']['operations'], 'states_verified': len(timeline['steps']),
+        'mode': 'timelapse', 'operations': timeline['timelapse']['operations'], 'states_verified': len(visible_steps),
         'imported_variants': len(groups), 'mesh_objects': len(geometry), 'shots': shots, 'frame_count': scene.frame_end,
         'fps': config['fps'], 'resolution': [config['width'], config['height']], 'engine': scene.render.engine,
         'samples': scene.eevee.taa_render_samples, 'model_global_transform_animated': False,
