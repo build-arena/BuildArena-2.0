@@ -9,7 +9,7 @@ from buildarena.utils import format_float_array
 
 def descriptor(self: Block) -> str:
     """Report the grab/re-dock sensing region near the coupler end face."""
-    radius = 0.2
+    radius = 0.2 * float(max(self.geo.scale.virtual))
     rot_mat = np.asarray(a=self.geo.rotation.rot_mat, dtype=np.float64)
     normal_local = np.array(object=[0.0, 0.0, 1.0], dtype=np.float64)
     normal_world = rot_mat @ normal_local

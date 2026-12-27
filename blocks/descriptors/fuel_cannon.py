@@ -22,8 +22,8 @@ def descriptor(self: Block) -> str:
 
     rot_mat = np.asarray(a=self.geo.rotation.rot_mat, dtype=np.float64)
     center_virtual = np.asarray(a=self.center_pos.virtual, dtype=np.float64).reshape(3)
-    tank_center_virtual = center_virtual + rot_mat @ TANK_CENTER_LOCAL
-    muzzle_virtual = tank_center_virtual + MUZZLE_OFFSET * fire_unit
+    tank_center_virtual = center_virtual + rot_mat @ (self.geo.scale.virtual * TANK_CENTER_LOCAL)
+    muzzle_virtual = tank_center_virtual + self.geo.stretch(MUZZLE_OFFSET * fire_unit)
 
     return (
         f"Fuel tank center at {format_float_array(arr=Vector(vector=tank_center_virtual).real, precision=2)}, "

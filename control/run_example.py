@@ -25,6 +25,8 @@ EXAMPLES = {
     "shuttle_booster_recovery": ("LONE ORB", 25, 0.0, 1700),
     "starship_flight14": ("LONE ORB", 25, 0.0, 2400),
 }
+# examples that unload the scene before their machine is loaded
+FRESH_SCENE = {"transforming_car_aerobatics"}
 
 
 @dataclass
@@ -35,6 +37,7 @@ class PreparedExample:
     run_dir: Path
     environment: dict[str, str]
     clear_prefix: str
+    start_attempts: int = 1
 
 
 def _shuttle_settings(tree, guids, run_dir, folder):
@@ -84,6 +87,7 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
         raise ValueError(f"Unknown example: {name}")
     folder = REPO / "control" / "examples" / name
     history = folder / "machine.json"
+    settings = runpy.run_path(str(folder / "mission.py"))
     run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
     source_hash = hashlib.sha256(history.read_bytes()).hexdigest()
@@ -101,12 +105,15 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
             machine.rebuild_from_history(progress)
         if len(machine.operation_history) != len(operations):
             raise ValueError("History replay rejected operations; inspect rebuild.log.")
-        tree = ET.fromstring(machine.to_xml())
+        # SPAWN_Y: the spawn height the machine was saved with, where the automatic one would drop it onto the ground
+        tree = ET.fromstring(machine.to_xml(spawn_y=settings.get("SPAWN_Y")))
     # Stable per-history GUIDs allow a saved camera variant to survive a fresh
     # rebuild. Build IDs, not block ordering or old machine GUIDs, are the key.
     guids = {str(i): str(uuid.uuid5(uuid.NAMESPACE_URL, f"buildarena:{source_hash}:{i}"))
              for i in machine.blocks}
     rebase = {block.guid: guids[str(i)] for i, block in machine.blocks.items()}
+    rebase.update({camera.guid: str(uuid.uuid5(uuid.NAMESPACE_URL, f"buildarena:{source_hash}:camera:{camera_name}"))
+                   for camera_name, camera in machine.cameras.items()})
     for node in tree.iter():
         for key, value in list(node.attrib.items()):
             if value in rebase:
@@ -118,7 +125,6 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
     bsg = run_dir / f"{name}.bsg"
     ET.indent(tree, space="    ")
     ET.ElementTree(tree).write(bsg, encoding="utf-8", xml_declaration=True)
-    settings = runpy.run_path(str(folder / "mission.py"))
     (run_dir / "rebuild_manifest.json").write_text(json.dumps({
         "history": str(history), "history_sha256": source_hash,
         "operations": len(operations), "blocks": len(guids), "build_id_to_guid": guids,
@@ -127,7 +133,8 @@ def prepare_example(name: str, run_dir: Path) -> PreparedExample:
     }, indent=2), encoding="utf-8")
     print(f"Rebuilt {len(guids)} blocks; source directory contains no generated outputs.", flush=True)
     return PreparedExample(name, bsg, folder / "controller.py", run_dir,
-                           settings["ENVIRONMENT"], settings["CLEAR_PREFIX"])
+                           settings["ENVIRONMENT"], settings["CLEAR_PREFIX"],
+                           settings.get("START_ATTEMPTS", 1))
 
 
 @contextmanager
@@ -163,7 +170,9 @@ def execute_prepared(example: PreparedExample, *, besiege_data=None, catalog=Non
         args += ["--besiege-data", str(besiege_data)]
     if catalog:
         args += ["--catalog", str(catalog)]
-    if example.name == "transforming_car_aerobatics":
+    # A machine loaded into a used scene can meet blocks of the machine before it. For a large machine that ends in a
+    # NullReferenceException in every physics step, and its ropes and engines never work.
+    if example.name in FRESH_SCENE:
         args += ["--reload-sandbox"]
     if edit_before_start:
         args += ["--edit-before-start"]
@@ -183,6 +192,27 @@ def execute_prepared(example: PreparedExample, *, besiege_data=None, catalog=Non
             atomic_write_json(settings, config)
     with _controller_environment(example):
         return cmd_run(build_parser().parse_args(args))
+
+
+def execute_with_retries(example: PreparedExample, *, edit_before_start=False, **options) -> int:
+    """Run the example; start again when the controller left failed_start.json (a start that cannot fly).
+
+    The files of a failed start are kept in failed_start_<n>/. Any other failure is returned at once.
+    """
+    marker = example.run_dir / "failed_start.json"
+    prepared = set(example.run_dir.iterdir())
+    for attempt in range(1, example.start_attempts + 1):
+        code = execute_prepared(example, edit_before_start=edit_before_start and attempt == 1, **options)
+        if code == 0 or not marker.exists() or attempt == example.start_attempts:
+            return code
+        reason = json.loads(marker.read_text(encoding="utf-8")).get("reason", "unknown")
+        kept = example.run_dir / f"failed_start_{attempt}"
+        kept.mkdir()
+        for path in set(example.run_dir.iterdir()) - prepared - {kept}:
+            if not path.name.startswith("failed_start_"):
+                path.replace(kept / path.name)
+        print(f"Start {attempt} failed: {reason}. Starting again.", flush=True)
+    return code
 
 
 def main(default_example=None):
@@ -215,9 +245,9 @@ def main(default_example=None):
     if args.prepare_only:
         print(f"Prepared only: {example.bsg}")
         return 0
-    return execute_prepared(example, besiege_data=args.besiege_data, catalog=args.catalog,
-                            edit_before_start=args.edit_before_start, camera_bsg=args.camera_bsg,
-                            tail_seconds=args.tail_seconds)
+    return execute_with_retries(example, besiege_data=args.besiege_data, catalog=args.catalog,
+                                edit_before_start=args.edit_before_start, camera_bsg=args.camera_bsg,
+                                tail_seconds=args.tail_seconds)
 
 
 if __name__ == "__main__":

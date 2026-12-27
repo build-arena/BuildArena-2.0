@@ -13,7 +13,7 @@ def descriptor(self: Block) -> str:
     center_virtual = np.asarray(a=self.center_pos.virtual, dtype=np.float64).reshape(3)
 
     if self.start_point is not None:
-        mount_center_virtual = np.asarray(a=self.start_point.center.virtual, dtype=np.float64).reshape(3)
+        mount_center_virtual = np.asarray(a=self.mount_point.virtual, dtype=np.float64).reshape(3)
         mount_normal_virtual = np.asarray(a=self.start_point.normal.vec_abs.virtual, dtype=np.float64).reshape(3)
         bite_axis_raw = -mount_normal_virtual
     else:
@@ -26,9 +26,9 @@ def descriptor(self: Block) -> str:
     bite_axis_unit = bite_axis_raw / bite_axis_norm
 
     if mount_center_virtual is not None:
-        tooth_tip_virtual = mount_center_virtual + jaw_length * bite_axis_unit
+        tooth_tip_virtual = mount_center_virtual + self.geo.stretch(jaw_length * bite_axis_unit)
     else:
-        tooth_tip_virtual = center_virtual + 0.5 * jaw_length * bite_axis_unit
+        tooth_tip_virtual = center_virtual + self.geo.stretch(0.5 * jaw_length * bite_axis_unit)
 
     tooth_tip_real = Vector(vector=tooth_tip_virtual).real
     tooth_tip_text = format_float_array(arr=tooth_tip_real, precision=2)

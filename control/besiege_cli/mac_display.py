@@ -92,6 +92,70 @@ def _screen_rects() -> tuple[tuple[float, float], tuple[float, float]]:
     return (frame.width, frame.height), (visible.width, visible.height)
 
 
+def game_view_rect(owner: str = "Besiege") -> tuple[float, float, float, float]:
+    """The game picture on the main display as fractions ``(left, top, width, height)``.
+
+    Leaves out the title bar and any part of the window outside the display.
+    """
+    import ctypes
+    from ctypes import c_bool, c_double, c_int64, c_long, c_uint32, c_void_p
+
+    class CGRect(ctypes.Structure):
+        _fields_ = (("x", c_double), ("y", c_double), ("width", c_double), ("height", c_double))
+
+    frameworks = "/System/Library/Frameworks"
+    cf = ctypes.CDLL(f"{frameworks}/CoreFoundation.framework/CoreFoundation")
+    cg = ctypes.CDLL(f"{frameworks}/CoreGraphics.framework/CoreGraphics")
+    cg.CGWindowListCopyWindowInfo.restype, cg.CGWindowListCopyWindowInfo.argtypes = c_void_p, (c_uint32, c_uint32)
+    cg.CGRectMakeWithDictionaryRepresentation.restype = c_bool
+    cg.CGRectMakeWithDictionaryRepresentation.argtypes = (c_void_p, c_void_p)
+    cf.CFArrayGetCount.restype, cf.CFArrayGetCount.argtypes = c_long, (c_void_p,)
+    cf.CFArrayGetValueAtIndex.restype, cf.CFArrayGetValueAtIndex.argtypes = c_void_p, (c_void_p, c_long)
+    cf.CFDictionaryGetValue.restype, cf.CFDictionaryGetValue.argtypes = c_void_p, (c_void_p, c_void_p)
+    cf.CFStringGetCString.restype = c_bool
+    cf.CFStringGetCString.argtypes = (c_void_p, ctypes.c_char_p, c_long, c_uint32)
+    cf.CFNumberGetValue.restype, cf.CFNumberGetValue.argtypes = c_bool, (c_void_p, c_long, c_void_p)
+    cf.CFRelease.argtypes = (c_void_p,)
+    key = lambda name: c_void_p.in_dll(cg, name)
+
+    windows = cg.CGWindowListCopyWindowInfo(1, 0)  # on-screen windows only
+    if not windows:
+        raise RuntimeError("macOS returned no window list.")
+    found = []
+    try:
+        for index in range(cf.CFArrayGetCount(windows)):
+            info = cf.CFArrayGetValueAtIndex(windows, index)
+            name, layer, rect = ctypes.create_string_buffer(256), c_int64(-1), CGRect()
+            label = cf.CFDictionaryGetValue(info, key("kCGWindowOwnerName"))
+            number = cf.CFDictionaryGetValue(info, key("kCGWindowLayer"))
+            bounds = cf.CFDictionaryGetValue(info, key("kCGWindowBounds"))
+            if not (label and number and bounds and cf.CFStringGetCString(label, name, 256, 0x08000100)):
+                continue
+            cf.CFNumberGetValue(number, 4, ctypes.byref(layer))  # kCFNumberSInt64Type
+            if name.value.decode("utf-8") == owner and layer.value == 0 \
+                    and cg.CGRectMakeWithDictionaryRepresentation(bounds, ctypes.byref(rect)):
+                found.append((rect.x, rect.y, rect.width, rect.height))
+    finally:
+        cf.CFRelease(windows)
+    if not found:
+        raise RuntimeError(f"No {owner!r} window is on screen.")
+    return view_fractions(max(found, key=lambda r: r[2] * r[3]), _screen_rects()[0])
+
+
+def view_fractions(
+    window: tuple[float, float, float, float], frame: tuple[float, float], title_bar: int = _TITLE_BAR_POINTS,
+) -> tuple[float, float, float, float]:
+    """The part of a window (points, origin top left) below its title bar, as fractions of the display."""
+    x, y, width, height = window
+    if height < frame[1]:  # a full-screen window has no title bar
+        y, height = y + title_bar, height - title_bar
+    left, top = max(0.0, x), max(0.0, y)
+    right, bottom = min(frame[0], x + width), min(frame[1], y + height)
+    if right - left < 100 or bottom - top < 100:
+        raise RuntimeError("The game window is not on the main display, which is the one that is recorded.")
+    return left / frame[0], top / frame[1], (right - left) / frame[0], (bottom - top) / frame[1]
+
+
 def launch_window_points() -> tuple[int, int]:
     """Client size for the next Besiege window on the main display."""
     frame, visible = _screen_rects()

@@ -42,7 +42,7 @@ def descriptor(self: Block) -> str:
     rot_mat = np.asarray(self.geo.rotation.rot_mat, dtype=np.float64)
     u_unit, v_unit = _plane_basis(plane_normal_virtual=n_virtual, rot_mat=rot_mat)
 
-    center_virtual = np.asarray(self.start_point.center.virtual, dtype=np.float64).reshape(3)
+    center_virtual = np.asarray(self.mount_point.virtual, dtype=np.float64).reshape(3)
 
     corner_offsets = (
         (+half_span_on_face, +half_span_adjacent),
@@ -53,7 +53,7 @@ def descriptor(self: Block) -> str:
 
     corners_real: list[str] = []
     for du, dv in corner_offsets:
-        corner_virtual = center_virtual + du * u_unit + dv * v_unit
+        corner_virtual = center_virtual + self.geo.stretch(du * u_unit + dv * v_unit)
         corner_real = Vector(vector=corner_virtual).real
         corners_real.append(format_float_array(arr=corner_real, precision=2))
 

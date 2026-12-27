@@ -15,10 +15,10 @@ def descriptor(self: Block) -> str:
     fire_unit = np.asarray(fire_vec.virtual, dtype=np.float64).reshape(3)
     fire_unit = fire_unit / max(float(np.linalg.norm(x=fire_unit)), 1e-9)
     if self.start_point is not None:
-        base_virtual = np.asarray(self.start_point.center.virtual, dtype=np.float64).reshape(3)
+        base_virtual = np.asarray(self.mount_point.virtual, dtype=np.float64).reshape(3)
     else:
         base_virtual = np.asarray(self.center_pos.virtual, dtype=np.float64).reshape(3)
-    nozzle_virtual = base_virtual + barrel_length * fire_unit
+    nozzle_virtual = base_virtual + self.geo.stretch(barrel_length * fire_unit)
     nozzle_real = Vector(vector=nozzle_virtual).real
     return (
         f"Nozzle near {format_float_array(arr=nozzle_real)}; "

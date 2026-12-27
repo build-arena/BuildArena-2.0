@@ -2,7 +2,7 @@
 
 Capture pipeline: gdigrab grabs the Besiege window on Windows, x11grab grabs
 the X display named by DISPLAY on Linux, and avfoundation grabs the main
-display on macOS. ffmpeg scales/pads to the target resolution and encodes
+display on macOS, cropped to the game window. ffmpeg scales/pads to the target resolution and encodes
 H.264 at a capped bitrate. The recording is written to a .part.mkv first
 (Matroska stays playable after a hard process kill, unlike a non-finalized
 mp4) and remuxed to the final .mp4 on stop.
@@ -186,6 +186,14 @@ def start_recording(
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
     )
+    if platform.system() == "Darwin":
+        # avfoundation captures the whole display: keep only the game, never the desktop around it
+        from .mac_display import game_view_rect
+
+        left, top, view_width, view_height = game_view_rect()
+        scale_pad = (
+            f"crop=iw*{view_width:.6f}:ih*{view_height:.6f}:iw*{left:.6f}:ih*{top:.6f}," + scale_pad
+        )
     command = [
         get_ffmpeg_exe(),
         "-y",

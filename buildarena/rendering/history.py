@@ -9,6 +9,8 @@ from pathlib import Path
 import uuid
 import xml.etree.ElementTree as ET
 
+from .timelapse import shown_steps
+
 
 def read_history(path: Path) -> list[dict]:
     # Keep this check independent of Machine/game initialization.
@@ -34,18 +36,26 @@ def prepare(history: list[dict], folder: Path, config: dict) -> dict:
     if unknown:
         raise ValueError(f"Unknown build operations: {unknown}")
     variants, nodes, steps = {}, {}, []
+    shown = set(shown_steps(history, config["timelapse_jumps"])) if config.get("timelapse_jumps") else None
     with (folder / "replay.log").open("w", encoding="utf-8") as log, contextlib.redirect_stdout(log):
         for index, operation in enumerate(history, 1):
             before = len(machine.operation_history)
             result = machine.operations[operation["op"]](**operation["params"])
             if len(machine.operation_history) != before + 1:
                 raise RuntimeError(f"Step {index} ({operation['op']}) failed: {str(result)[:400]}")
+            if shown is not None and index not in shown:
+                continue  # a time-lapse replays every operation, but shows only some of the states
             # Do not let each intermediate state acquire a different ground offset.
             xml = machine.to_xml(spawn_y=0.0)
             root = ET.fromstring(xml)
             active = []
             by_guid = {block.guid: block for block in machine.blocks.values()}
+            cameras = {camera.guid for camera in machine.cameras.values()}
             for node in root.find("Blocks"):
+                # Cameras are exported as blocks but are not part of the structure: their
+                # operations stay in the timeline, without geometry of their own.
+                if node.get("guid") in cameras:
+                    continue
                 block = by_guid[node.get("guid")]
                 canonical = copy.deepcopy(node)
                 canonical.set("guid", str(block.local_id))
@@ -69,6 +79,9 @@ def prepare(history: list[dict], folder: Path, config: dict) -> dict:
     timeline = {key: config[key] for key in ["fps", "step_frames", "intro_frames", "hero_frames", "tail_frames"]}
     timeline.update(name="assembly", steps=steps, variants=list(variants.values()),
                     final_block_count=len(machine.blocks), global_spawn_y=0.0)
+    if shown is not None:
+        timeline["timelapse"] = {"shots": config["timelapse_shots"], "shot_frames": config["timelapse_shot_frames"],
+                                 "operations": len(history), "cuts": config.get("timelapse_cuts")}
     temporary = folder / "timeline.json.tmp"
     temporary.write_text(json.dumps(timeline, indent=2), encoding="utf-8")
     temporary.replace(folder / "timeline.json")

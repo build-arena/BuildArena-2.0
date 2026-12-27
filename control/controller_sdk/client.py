@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .action_codec import decode_action, encode_action
-from .channel_bindings import ENV_CONTROL_BINDINGS, bind_channels
+from .channel_bindings import ENV_CONTROL_BINDINGS, bind_cameras, bind_channels
 from .bulk_codec import (
     BulkBatch,
     decode_bulk_batch,
@@ -226,6 +226,11 @@ class ControllerClient:
         self._sliders_by_block_name: dict[tuple[int | str, str], BlockSlider] | None = None
         self._last_key_records: list[tuple[int, float]] = []
         self._last_slider_records: list[tuple[int, float]] = []
+        self._cameras: dict[str, BlockChannel] = {}
+        self._active_camera: str | None = None
+        # The key of the last camera switch stays down in every later frame, so
+        # that ordinary control sends neither drop nor repeat the press.
+        self._camera_record: list[tuple[int, float]] = []
         self._block_guids: dict[int, str] | None = None
         self._bulk_guids: dict[int, str] | None = None
         self._gc_through_sequence = 0
@@ -446,7 +451,9 @@ class ControllerClient:
             resolved.append(self._parse_key_row(row, position, used_channel_indices))
 
         if self.bindings_path is not None:
-            resolved = bind_channels(resolved, path=self.bindings_path, run_id=table_run_id)
+            published = resolved
+            resolved = bind_channels(published, path=self.bindings_path, run_id=table_run_id)
+            self._cameras = bind_cameras(published, path=self.bindings_path)
 
         by_address: dict[tuple[int | str, str], BlockChannel] = {}
         by_key_lists: dict[str, list[BlockChannel]] = {}
@@ -793,6 +800,7 @@ class ControllerClient:
             raise TypeError("keepalive must be a bool.")
         if self.sequence >= 0x7FFFFFFF:
             raise OverflowError("BAA4 signed 32-bit action sequence is exhausted.")
+        records = [*records, *self._camera_record]
         self.sequence += 1
         if keepalive:
             if self.keepalive >= 0x7FFFFFFF:
@@ -810,6 +818,39 @@ class ControllerClient:
             )
         self._append_action_audit(self.sequence, self.keepalive, records)
         return self.sequence
+
+    @property
+    def cameras(self) -> tuple[str, ...]:
+        """Names of the machine's cameras, for ``switch_camera``."""
+        self._require_channels()
+        return tuple(self._cameras)
+
+    @property
+    def active_camera(self) -> str | None:
+        """The camera this client switched to last; None is the free view."""
+        return self._active_camera
+
+    def switch_camera(self, name: str | None, *, timeout: float = 2.0) -> int:
+        """Show the view of a camera, or the free view with None.
+
+        Control channels and sliders keep their last values. Asking for the
+        camera that is already on does nothing, so a control loop may call this
+        on every step. Leaving a camera for the free view presses its key a
+        second time, which waits up to ``timeout`` seconds for the game to see
+        the release. Returns the action sequence number.
+        """
+        self._require_channels()
+        if name is not None and name not in self._cameras:
+            raise ValueError(f"Unknown camera {name!r}; this machine has: {', '.join(self._cameras) or 'none'}.")
+        if name == self._active_camera:
+            return self.sequence
+        record = [(self._cameras[self._active_camera if name is None else name].index, 1.0)]
+        if record == self._camera_record:
+            self._camera_record = []
+            self.wait_until_applied(self._send_merged(keepalive=False), timeout=timeout)
+        self._camera_record = record
+        self._active_camera = name
+        return self._send_merged(keepalive=False)
 
     def read_sample(self, timeout: float = 0.05) -> TelemetryFrame:
         """Read one consistent commit; contention raises SnapshotUnavailableError.
@@ -1061,6 +1102,7 @@ class ControllerClient:
         release_error: Exception | None = None
         try:
             if self._channels_by_index is not None:
+                self._camera_record = []
                 sequence = self._send_records([], keepalive=False)
                 self.wait_until_applied(sequence, timeout=ack_timeout)
         except Exception as exc:  # noqa: BLE001 - release must always disarm

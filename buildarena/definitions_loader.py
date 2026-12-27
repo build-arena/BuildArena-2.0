@@ -300,6 +300,7 @@ def load_runtime_blocks(
 
         block_def["id"] = int(block_id)
         block_def["name"] = block_name
+        block_def["scale_axes"] = authoring_entry.get("scale_axes") or ["local X", "local Y", "local Z, away from the mount"]
         block_def["disable"] = not bool(block_def.get("enabled", True))
         block_def["enabled"] = bool(block_def.get("enabled", True))
 

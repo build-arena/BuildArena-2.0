@@ -118,7 +118,7 @@ def create_connector_mesh(point_a: np.ndarray, point_b: np.ndarray, radius: floa
 
     return cylinder
 
-def operation(placeholder = None, log = True, group: Literal["default", "build_only", "build", "refine", "control", "query"] = "default"):
+def operation(placeholder = None, log = True, group: Literal["default", "build_only", "build", "refine", "control", "query", "camera"] = "default"):
     def decorator(func):
         """Decorator to automatically record operations in the history"""
         raw_doc = func.__doc__ or ""

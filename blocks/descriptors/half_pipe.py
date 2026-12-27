@@ -14,10 +14,12 @@ def descriptor(self: Block) -> str:
     rot_mat = np.asarray(self.geo.rotation.rot_mat, dtype=np.float64)
     center_virtual = np.asarray(self.center_pos.virtual, dtype=np.float64).reshape(3)
     ext = np.asarray(self.geo.shape.virtual, dtype=np.float64).reshape(3)
+    # Which axis is which comes from the original shape; scaling must not swap them.
+    base_ext = np.asarray(self.geo.base_shape.virtual, dtype=np.float64).reshape(3)
     he = ext * 0.5
 
-    short_idx = int(np.argmin(a=ext))
-    pipe_idx = int(np.argsort(a=ext, kind="stable")[1])
+    short_idx = int(np.argmin(a=base_ext))
+    pipe_idx = int(np.argsort(a=base_ext, kind="stable")[1])
     others = [i for i in range(3) if i != short_idx]
     i0, i1 = int(others[0]), int(others[1])
 

@@ -92,7 +92,9 @@ track.track_axis = 'TRACK_NEGATIVE_Z'
 track.up_axis = 'UP_Y'
 # Drivers evaluate subframes too: truly continuous movement, unrelated to step boundaries.
 orbit_frames = config['orbit_frames']
-rig.driver_add('rotation_euler', 2).driver.expression = f'-0.9 + (frame - 1) * 2 * pi / {orbit_frames}'
+timelapse = bool(timeline.get('timelapse'))
+if not timelapse:
+    rig.driver_add('rotation_euler', 2).driver.expression = f'-0.9 + (frame - 1) * 2 * pi / {orbit_frames}'
 
 def material(name, color, roughness=.5, metallic=0):
     mat = bpy.data.materials.new(name)
@@ -150,7 +152,14 @@ scene.view_settings.exposure = 0
 scene.render.use_file_extension = True
 scene.render.use_persistent_data = True
 scene.frame_start = 1
-build_end = timeline['intro_frames'] + len(timeline['steps']) * timeline['step_frames']
+if timelapse:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from blender_timelapse import direct
+    step_frame, shots = direct(scene, camera, groups, timeline, config)
+    build_end = len(shots) * timeline['timelapse']['shot_frames']
+else:
+    step_frame = [timeline['intro_frames'] + i * timeline['step_frames'] + 1 for i in range(len(timeline['steps']))]
+    build_end = timeline['intro_frames'] + len(timeline['steps']) * timeline['step_frames']
 scene.frame_end = build_end + timeline['hero_frames'] + timeline['tail_frames']
 frame_dir = folder / 'frames'
 frame_dir.mkdir(exist_ok=True)
@@ -163,9 +172,8 @@ for guid, objects in groups.items():
         obj.hide_viewport = True
         obj.keyframe_insert('hide_render', frame=1)
         obj.keyframe_insert('hide_viewport', frame=1)
-for step in timeline['steps']:
+for frame, step in zip(step_frame, timeline['steps']):
     active = set(step['active'])
-    frame = timeline['intro_frames'] + (step['step'] - 1) * timeline['step_frames'] + 1
     for guid in current.symmetric_difference(active):
         for obj in groups[guid]:
             obj.hide_render = guid not in active
@@ -174,11 +182,12 @@ for step in timeline['steps']:
             obj.keyframe_insert('hide_viewport', frame=frame)
     current = active
     scene.timeline_markers.new(f"{step['step']:03d} {step['op']}", frame=frame)
-scene.timeline_markers.new('FINAL / 360 DEGREE HERO ORBIT', frame=build_end + 1)
+scene.timeline_markers.new('FINAL / REVEAL' if timelapse else 'FINAL / 360 DEGREE HERO ORBIT', frame=build_end + 1)
 
 # Verify every historical state and ensure the machine never receives animation transforms.
-for step in timeline['steps']:
-    frame = timeline['intro_frames'] + (step['step'] - 1) * timeline['step_frames'] + 1
+# In a short time-lapse several states can fall on one frame; only the last of them is visible there.
+visible_steps = dict(zip(step_frame, timeline['steps']))
+for frame, step in visible_steps.items():
     scene.frame_set(frame)
     visible = {guid for guid, objs in groups.items() if any(not o.hide_render for o in objs)}
     assert visible == set(step['active']), (step['step'], visible.symmetric_difference(step['active']))
@@ -186,6 +195,26 @@ assert all(obj.parent is None for obj in geometry)
 scene.frame_set(min(scene.frame_end, build_end + 1))
 bpy.ops.file.pack_all()
 bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'scene.blend'))
+if timelapse:
+    from bpy_extras.object_utils import world_to_camera_view
+    scene.frame_set(scene.frame_end)
+    bpy.context.view_layer.update()
+    finished = set(timeline['steps'][-1]['active'])
+    inside = [world_to_camera_view(scene, camera, obj.matrix_world @ Vector(c))
+              for guid in finished for obj in groups[guid] for c in obj.bound_box]
+    if min(min(p.x, p.y) for p in inside) < 0 or max(max(p.x, p.y) for p in inside) > 1:
+        raise RuntimeError('The finished machine does not fit into the last picture.')
+    verification = {
+        'mode': 'timelapse', 'operations': timeline['timelapse']['operations'], 'states_verified': len(visible_steps),
+        'imported_variants': len(groups), 'mesh_objects': len(geometry), 'shots': shots, 'frame_count': scene.frame_end,
+        'fps': config['fps'], 'resolution': [config['width'], config['height']], 'engine': scene.render.engine,
+        'samples': scene.eevee.taa_render_samples, 'model_global_transform_animated': False,
+    }
+    temporary = folder / 'scene_verification.json.tmp'
+    temporary.write_text(json.dumps(verification, indent=2), encoding='utf-8')
+    temporary.replace(folder / 'scene_verification.json')
+    print('SCENE_VERIFIED', json.dumps(verification), flush=True)
+    sys.exit(0)
 # Project the union of every historical geometry state across one complete orbit.
 # This conservative envelope also defines the area excluded by the flicker detector.
 from bpy_extras.object_utils import world_to_camera_view

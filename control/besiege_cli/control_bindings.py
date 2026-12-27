@@ -5,10 +5,14 @@ from blocks.control_descriptors.keylist_bindings import KEYLIST_BINDING_VERSION
 from controller_sdk.channel_bindings import BINDINGS_SCHEMA, MANUAL_CAMERA_BLOCK_ID
 
 
+from .cameras import named_cameras
+
+
 def build_control_bindings(blocks, channels, *, run_id: str) -> dict:
     grouped = {}
     for channel in channels:
         grouped.setdefault(channel.block_guid, []).append(channel)
+    camera_names = {block.guid: name for name, block in named_cameras(blocks).items()}
     rows = []
     for block in blocks:
         semantics = load_control_semantics(block_id=int(block.block_id))
@@ -22,5 +26,7 @@ def build_control_bindings(blocks, channels, *, run_id: str) -> dict:
                       for c in grouped.get(block.guid, [])
                       if int(block.block_id) != MANUAL_CAMERA_BLOCK_ID],
         ))
+        if block.guid in camera_names:
+            rows[-1]["camera_name"] = camera_names[block.guid]
     return dict(schema=BINDINGS_SCHEMA, keylist_binding_version=KEYLIST_BINDING_VERSION,
                 run_id=run_id, blocks=rows)

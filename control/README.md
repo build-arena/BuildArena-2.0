@@ -80,12 +80,52 @@ the default tail time is 20 simulation seconds. `--prepare-only` rebuilds withou
 No BSG, runtime JSON, telemetry, report, or video is generated in example folders.
 No CLI screen recording or camera follow is enabled.
 
+An example's `mission.py` holds its `ENVIRONMENT` and `CLEAR_PREFIX`. Two more settings are optional:
+
+- `SPAWN_Y`: the spawn height the machine was saved with. Without it the runner works out a height that leaves a small gap below the lowest block.
+- `START_ATTEMPTS`: how often the simulation may be started. The runner starts again only when the controller wrote
+  `failed_start.json` (`{"reason": "..."}`) into the run directory; the files of that start are kept in `failed_start_<n>/`.
+  Any other failure ends the run at once.
+
 The shuttle's geometry comes entirely from its MCP history. Its final native
 hinge limits and blade flips are applied during preparation; hardware roles and
 measured servo calibration are rebound by Build ID to the rebuilt GUIDs. The
 calibration constants live in Python code, not additional source JSON files.
 
 ## Run a controller
+
+### Film a run with the machine's own cameras
+
+Cameras placed with the `place_camera` build tool are saved in the BSG, with their
+names. `inspect-machine` lists them. A Python controller switches by name:
+
+```python
+client.switch_camera("chase")   # client.cameras lists the names
+client.switch_camera(None)      # back to the free view
+```
+
+The switch leaves control channels and sliders as they are, and asking for the
+camera that is already on does nothing, so it can sit inside a control loop. In a
+timeline, add camera events next to the control events:
+
+```json
+{"time": 0, "camera": "chase"},
+{"time": 6.5, "camera": "side"},
+{"time": 12, "camera": null}
+```
+
+Switches in a timeline are at least 0.2 s apart. A switch at time 0 is not delayed
+by `--pre-controller-hold`. The view stays on the last camera after the controller
+ends. Do not press camera keys by hand or combine this with `--camera-follow`: the
+script would lose track of which camera is on.
+
+The controller sees the machine without its cameras, exactly as described below for
+`--camera-bsg`, so adding cameras does not change how a controller behaves. Cameras
+added by hand can be switched too; without a stored name they are `camera_1`,
+`camera_2`... in BSG order.
+
+On macOS `--record` films the part of the main display where the game window was when
+recording started. Keep the game in front: another window on top of it is filmed too.
 
 ### Add cameras before starting physics
 
@@ -122,9 +162,9 @@ Live telemetry defaults to the original GUIDs so camera targets cannot bias
 controllers that average all samples; explicit `--track-*` selections still take
 precedence. Offline telemetry remains full-machine. `camera_edit.json` and
 `input_manifest.json` record the baseline, camera source hashes and added GUIDs.
-Camera Blocks (id 58) have no SDK KeyList bindings: their runtime key channels
-are ignored after GUID/local-index validation, leaving camera operation to the
-game's own controls. All other blocks retain strict channel validation. The CLI
+Camera Blocks (id 58) are not ordinary control channels: `send_channels` and
+`send_keys` cannot reach them, only `switch_camera` and timeline camera events can.
+All other blocks retain strict channel validation. Without such a switch the CLI
 does not activate camera keys. Screen recording remains opt-in.
 For camera variants, the controller's `BUILDARENA_MACHINE_BSG` points to
 `controller_machine.bsg`, a hardware description excluding Camera Blocks.
