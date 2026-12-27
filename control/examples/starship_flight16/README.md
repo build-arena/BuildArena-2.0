@@ -33,50 +33,56 @@ Time is compressed: the booster is caught about a minute after liftoff, and the 
 Distances are in game units (one unit is about 2 m at the 1:2 scale of the stack). The tuned numbers belong to this simulation,
 not to the real vehicle.
 
-One recorded flight. It stayed about 90 s longer in orbit than the program needs, for the filming:
-
-| T+ (s) | Event |
-| ---: | --- |
-| 0 | Liftoff, 33 engines |
-| 10 | Main engine cutoff |
-| 10 | Hot staging |
-| 15 | Boostback burn |
-| 30 | Ship engine cutoff |
-| 31 | Booster landing burn |
-| 37 | Ship in circular orbit |
-| 46 | First three satellites released |
-| 48 | Booster caught by the tower arms |
-| 142 | Booster stands on the transporter |
-| 143 | All 24 satellites released |
-| 205 | Transporter away, arms ready for the ship |
-| 222 | 24 satellites on one orbit at equal distances |
-| 314 | Ship turns for the deorbit burn |
-| 355 | Deorbit burn |
-| 381 | Flip, engines down |
-| 388 | Ship landing burn |
-| 410 | Ship caught by the same arms |
-| 416 | Engines off, ship hangs on the arms |
-
 ## Runtime and source map
 
 `run.py` delegates to `control/run_example.py`, which rebuilds `machine.json`, applies `mission.py` (including the spawn height
 the machine was saved with) and runs full telemetry at **25 Hz** on LONE ORB.
 
-| File | Content |
+| Source | Main responsibility |
 | --- | --- |
-| `controller.py` | control loop, camera switching, `flight_events.json` and `steps.jsonl` |
+| `controller.py` | control loop, camera switching, check of the start, `flight_events.json` and `steps.jsonl` |
 | `flight.py` | sequence of both stages: ascent, hot staging, boostback, booster catch, orbit insertion |
 | `ship_return.py` | the way back of the ship: deorbit burn, belly-first entry, flip, landing burn, catch |
+| `arc.py` | free fall and braking arc in the plane of the orbit, Newton solver for the arc |
 | `tower.py` | catch arms, rope hoist, transporter, second catch |
 | `deploy.py`, `dispenser.py`, `satellite.py` | payload bay door, elevator rack, release, wings, phasing, attitude |
 | `rig.py`, `nav.py` | parts and rigid body state, engine and thruster allocation, attitude laws, orbit helpers |
+| `mission.py` | settings of the run: environment, spawn height, number of starts |
 | `parts.py` | name, build ID, mass and pose of every part, block sliders, rope geometry |
 | `shots.py` | camera schedule by flight event |
 
-## The machine
+## 1. Mission timeline
+
+Events of a flight started with the command above (`flight_events.json`), in seconds after liftoff:
+
+| T+ (s) | Event |
+| ---: | --- |
+| -5 | Ship umbilical arm folds up |
+| -1 | Ignition, 33 engines |
+| 0 | Liftoff |
+| 10 | Main engine cutoff at a height of 285, hot staging |
+| 15 – 21 | Boostback burn |
+| 31 | Ship engine cutoff; booster landing burn |
+| 32 – 37 | Insertion burn, ship in a round orbit (655 × 651) |
+| 46 | First satellites released |
+| 48 | Booster caught by the tower arms, 0.04 beside the planned point |
+| 54 | Booster engines off |
+| 58 – 131 | Transporter drives in, arms turn, booster is lowered onto it |
+| 144 | All 24 satellites released |
+| 148 | Transporter drives away |
+| 196 | Arms open and ready for the ship |
+| 209 | Booster parked, 60 from the hand-over point |
+| 235 | 24 satellites on one orbit at equal distances; ship turns round |
+| 259 – 263 | Deorbit burn |
+| 285 | Landing flip |
+| 292 | Ship landing burn |
+| 316 | Ship caught by the same arms, 0.18 beside the planned point |
+| 322 | Engines off, ship hangs on the arms |
+
+## 2. The machine
 
 Everything is built with the operations of the BuildArena MCP server; `rescale_block` makes the shapes and `place_camera` sets the
-cameras. Both come from pull request 15 (this branch starts at its latest commit, `15b11d1`), and both are recorded in the history.
+cameras. Both come from [pull request 15](https://github.com/build-arena/BuildArena-2.0/pull/15), and both are recorded in the history.
 
 - **Super Heavy**: 33 Booster blocks in rings of 3, 10 and 20, each with the nozzle diameter and length of a sea-level Raptor. Fuel Lines
   feed the outer ring, which sits outside the reach of the tanks. Inside the steel skin (Metal Blades) sit two separate tanks as
@@ -125,7 +131,87 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 ([Herberhold et al. 2025](https://doi.org/10.1007/s12567-025-00625-8)). [2] is [Wikipedia](https://en.wikipedia.org/wiki/SpaceX_Raptor),
 [3] is [BYT Engine Sims](https://esim.byt.tools/raptor/how-it-works/).
 
-## What the blocks showed
+To render the build as a time-lapse film with Blender (see [rendering](../../../docs/rendering.md)):
+
+```powershell
+uv run --extra render python scripts/render_history.py control/examples/starship_flight16/machine.json --fps 60 --samples 16 --timelapse-seconds 37 --timelapse-jumps 480 --timelapse-shots 5 --hero-seconds 7 --tail-seconds 0
+```
+
+## 3. State, environment and engine allocation
+
+**Environment model** (`rig.py`). The planet has its centre at (0, −600, 0) and a radius of 600. Gravity is min(22, GM/r²) with GM = 8,456,800.
+Air density is ρ = (e^(−h/500) − e^(−1)) / (1 − e^(−1)) up to h = 500 and zero above; the drag is about 0.123·ρ·v.
+An engine with slider p pushes with F₀ = 0.35·p·(600 − min((v/2p)², 450)), less 0.45·min(v, F₀) for a speed v along its thrust.
+
+**State.** Position, speed, spin and inertia of each body are mass-weighted over its live blocks, with masses that follow the fuel readings.
+The attitude is the weighted average of the parts that turn with the hull; doors, lifting arms and other parts more than 0.1 rad off are left out.
+
+**Allocation.** The thrust of every engine comes from a bounded least-squares fit of [total thrust, pitch torque, yaw torque] about the live centre of
+mass, turned into slider values with the engine model. What the engines cannot give goes to the Steering Thrusters, which have a fit of
+their own. The torque law is a damped second-order response in every axis, with feed-forward of the planned turn rate; large turns are limited in rate and acceleration.
+
+## 4. Ascent, hot staging and booster return
+
+The stack holds its place over the pad up to a height of 60 and then leans east, up to 50 degrees at a height of 230. The pitch command is limited to
+6 degrees/s and 2 degrees/s², because the engines have a short lever arm. At staging the three sea-level engines of the ship start before the latches open, and the
+vacuum engines join when the ship is 5.2 away.
+
+The booster turns with cold gas alone until the gap to the ship has grown by 40. During the **boostback burn** a predictor flies the rest of the way: free fall with drag, then a
+landing burn that takes out the side speed. The burn moves the predicted landing point onto the tower, and its thrust fades over the last 200 units, so that the cut-off
+happens at a small, steady thrust.
+
+The **landing burn** starts when the sink rate reaches 0.96·√(1.1² + 2·7.6·(h − 3)), with h the height of the catch pins above the rails. It leads to a gate 17 above the rails
+with 4 units/s left. From there the booster sinks between the arms, and it waits above them if it is more than 1.5 off centre or the arms are still open.
+
+The **sideways motion** is planned anew in every step. The tilt answers slowly, so a plain position and speed loop overshoots towards the tower. The controller
+computes minimum-snap paths from the present position, speed, tilt and tilt rate to rest and upright over the arms, takes the shortest one the engines can fly
+(tilt and angular acceleration are limited), and flies its beginning.
+
+When the pins rest on the rails, the engines hand the weight over to the arms within 6.5 s: a third at once, so that friction holds the pins, the rest slowly.
+
+## 5. Orbit insertion and the satellite train
+
+The ship climbs with a guidance law for height, climb rate and speed at cutoff, coasts to the top of its path and rounds off the orbit with all six engines. The
+Steering Thrusters take out the last climb rate. The orbit of the moment in which the bay door opens is the reference for everything that follows: satellite n
+belongs 30 + 10·(23 − n) ahead of the ship, and the ship itself holds its own place with a weak spring and damper.
+
+The rack lifts one layer after the other to the slot. A satellite is released only when the rack hangs still and the one before it has left the bay. Each satellite then runs through these modes:
+
+1. **free / unfold**: fly out through the slot with the attitude of the ship, then swing out both wings.
+2. **phase**: go to the slot with two burns. The Clohessy-Wiltshire equations give the speed that leads there in the chosen time; the satellite points its bus normal along the
+   needed speed change, burns, coasts, turns and brakes.
+3. **trim**: turn the bus normal into the direction of flight and burn away what is left of the angular momentum error.
+4. **hold**: bus normal up, long side along the track. The thrusters now push only up and down, and that is enough: a radial speed x' changes the
+   speed along the track by −2ωx', so the along-track error sets the wanted radial speed.
+
+If the angular momentum error comes back and lasts longer than 1.5 s, the satellite returns to *trim*.
+
+## 6. Tower: catch, hoist and hand-over
+
+`tower.py` runs a fixed sequence: `track` (arms at 14 degrees), `close`, `hold`, `drivein`, `slew`, `align`, `lower`, `open`, `driveout`, `back`, `ready`, and for the ship
+`track2`, `close2`, `hold2`.
+
+- **Arms.** Both hinges of an arm get one command. It is a limited speed profile sent as feed-forward and trimmed on the slow average of the error, because a stiff servo would drive the
+  1 Hz swing of the arm.
+- **Hoist.** Six Rope Winches carry the carriage and the arm tips. Rope is paid out by feed-forward, which also covers the change of rope length while the arms turn. At rest the hoist
+  measures for 8 s, makes up the error once, and measures again.
+- **Align and lower.** First both arm tips are brought to the same height. Then the controller looks where the booster really hangs and moves transporter and arms until both agree. It stops
+  above the stand for one swing of the load and checks again before it sets the booster down.
+- **Drive-out.** The arms open and turn until the booster stands in the middle between them, the Grabbers hold it, and the transporter pulls away slowly and parks.
+
+## 7. Ship return and second catch
+
+The ship starts home when the train stands, the bay door is shut and the tower is ready. It turns retrograde and predicts, five times a second, where a burn that starts now
+would bring it down to the height of the flip. It starts the burn when this point reaches the planned one, and ends it on the prediction with the actual speed.
+
+It enters with the heat shield ahead at 70 degrees to the airflow. The way from there to the arms is a **braking arc with four unknowns**: the moment of the flip, the tilt, the holding time and the
+thrust. A damped Newton iteration (`arc.py`) finds them so that the arc ends beside the arms at the right height with the right two speeds. It is solved again four to five times a second
+during the entry and the burn, with the thrust measured in flight, because a few percent more or less move the end of the arc by tens of units.
+
+The last metres are flown as for the booster: gate, minimum-snap path, closing arms, slow hand-over of the weight. The plan also includes the lag of the
+engines. The ship stays on the arms.
+
+## 8. What the blocks showed in flight
 
 - **A joint needs depth, not only contact.** A block joins what its end sphere touches at the start, and the simulation starts with a
   jolt. The beams of the launch table once reached only 0.015 into the legs. The planner still saw a joint, but the upper ring fell off
@@ -214,11 +300,11 @@ SpaceX publishes no drawing of the vacuum engine. [1] is a paper of the German A
 
 ## Evidence and limitations
 
-- Measured with this machine: in the last seven complete flights in a row, four of them with filming and the last one started with the command above on a freshly rebuilt machine, both stages came back to the tower,
+- Measured with this machine: in the last seven complete flights in a row, four of them with filming, both stages came back to the tower,
   all 24 satellites were released and none of the 1,559 blocks was lost. At the moment of the catch the booster was 0.04 to 0.15 and the ship 0.18 to 0.35
-  beside the planned point, both sinking at no more than 0.25 per second and tilted by at most 0.6 degrees.
-- All 24 satellites were on station 217 to 241 s after liftoff. From 20 s later until the end of the flight, about 190 s, they stayed 9.4 to 10.6 apart in the flight
-  shown in the table and in one more (planned: 10), at an altitude of 656 and 648. The bus normals pointed up within 0.2 degrees (median); a satellite that corrects its orbit turns by up to 90 degrees for a few seconds.
+  beside the planned point, both sinking at no more than 0.25 per second and tilted by at most 0.6 degrees. The seventh flight was started with the command above, on a freshly rebuilt machine; it is the one in the timeline.
+- All 24 satellites were on station 217 to 241 s after liftoff. From 20 s later until the end of the flight, about 190 s, they stayed 9.4 to 10.6 apart in two
+  longer flights (planned: 10), at an altitude of 656 and 648. The bus normals pointed up within 0.2 degrees (median); a satellite that corrects its orbit turns by up to 90 degrees for a few seconds.
 - In a third flight one satellite drifted out of its slot for a while and came as close as 3.0 to its neighbour before it returned. Nothing touched.
 - The machines before this one did not get that far: they lost the booster to a tipping tower, tore ropes, or reached the tower with a ship that
   could not hover. The lessons are in the list above.

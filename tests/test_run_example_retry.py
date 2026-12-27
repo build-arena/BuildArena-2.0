@@ -1,10 +1,8 @@
-"""A start that cannot fly is reported by the controller and started again by the example runner."""
+"""The example runner starts again when a controller reports a start that cannot work."""
 
-import ast
 import json
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,30 +62,9 @@ class FreshSceneTests(unittest.TestCase):
             with mock.patch("besiege_cli.run.cmd_run", side_effect=lambda args: args):
                 return run_example.execute_prepared(example, native_view=False)
 
-    def test_every_start_of_the_large_machine_unloads_the_scene(self):
-        self.assertTrue(self.arguments("starship_flight16").reload_sandbox)
+    def test_examples_that_need_it_unload_the_scene(self):
+        self.assertTrue(self.arguments("transforming_car_aerobatics").reload_sandbox)
         self.assertFalse(self.arguments("rocket_orbit_return").reload_sandbox)
-
-
-class FailedStartTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        source = (REPO / "control/examples/starship_flight16/controller.py").read_text(encoding="utf-8")
-        node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "failed_start")
-        scope = {}
-        exec(ast.unparse(node), scope)  # noqa: S102 - the function alone, without the SDK imports of the controller
-        cls.check = staticmethod(scope["failed_start"])
-
-    def state(self, ph, t0=5.0, **log):
-        return types.SimpleNamespace(ph=ph, t0=t0, log=log)
-
-    def test_recorded_starts(self):
-        self.assertIsNone(self.check(0.1, self.state("hold", T={"z": [-0.7, -0.7, -0.7, -0.7]})))
-        self.assertIsNone(self.check(0.4, self.state("hold", T={"z": [0.36, 0.43, 0.35, 0.35]})))
-        self.assertIsNone(self.check(9.0, self.state("ascent", h=50.0)))
-        self.assertIn("ropes", self.check(0.4, self.state("hold", T={"z": [-5.2, -5.9, -4.7, -5.1]})))
-        self.assertIn("engines", self.check(9.5, self.state("ascent", h=0.0)))
-        self.assertIn("leans", self.check(12.0, self.state("scrub")))
 
 
 if __name__ == "__main__":

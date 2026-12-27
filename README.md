@@ -142,7 +142,7 @@ uv run python control/examples/shuttle_booster_recovery/run.py
 # Starship Flight 14 replica: hot staging, booster return, orbit, Starlink deploy, and ship recovery
 uv run python control/examples/starship_flight14/run.py
 
-# Starship Flight 16 replica: tower catch with rope hoisted arms, booster transfer, orbit, and a train of 24 Starlink satellites
+# Starship Flight 16 replica: both stages caught by the launch tower, and a train of 24 Starlink satellites
 uv run python control/examples/starship_flight16/run.py
 ```
 

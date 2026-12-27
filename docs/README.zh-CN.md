@@ -124,7 +124,7 @@ uv run python control/examples/transforming_car_aerobatics/run.py
 uv run python control/examples/shuttle_booster_recovery/run.py
 # 星舰第 14 次试飞复刻：热分离、助推器返航、入轨、星链部署与飞船回收
 uv run python control/examples/starship_flight14/run.py
-# 星舰第 16 次试飞复刻：筷子塔架回收助推器、吊装转运、入轨，24 颗星链等间距列队
+# 星舰第 16 次试飞复刻：筷子塔架先后接住助推器与飞船，24 颗星链等间距列队
 uv run python control/examples/starship_flight16/run.py
 ```
 

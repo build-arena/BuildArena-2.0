@@ -64,7 +64,7 @@ uv run python control/examples/starship_flight16/run.py
 The tasks are rocket orbit-and-return, transforming-car aerial aerobatics,
 shuttle flight with twin-booster recovery, a Starship Flight 14 replica
 (hot staging, booster return, orbit, payload deploy, and ship recovery), and a Starship Flight 16 replica
-(tower catch, booster transfer by crane and transporter, orbit, and 24 satellites that line up in a train). The common implementation is
+(tower catch of both stages, booster transfer by crane and transporter, and 24 satellites that line up in a train). The common implementation is
 [`run_example.py`](./run_example.py); setup invokes its rocket preparation and
 launch functions as well. Existing experimental folders and old recording
 packages remain available separately.
@@ -81,6 +81,13 @@ the default tail time is 20 simulation seconds. `--prepare-only` rebuilds withou
 `datacache/manual_cases/`, which retains this workstation's D-drive junction.
 No BSG, runtime JSON, telemetry, report, or video is generated in example folders.
 No CLI screen recording or camera follow is enabled.
+
+An example's `mission.py` holds its `ENVIRONMENT` and `CLEAR_PREFIX`. Two more settings are optional:
+
+- `SPAWN_Y`: the spawn height the machine was saved with. Without it the runner works out a height that leaves a small gap below the lowest block.
+- `START_ATTEMPTS`: how often the simulation may be started. The runner starts again only when the controller wrote
+  `failed_start.json` (`{"reason": "..."}`) into the run directory; the files of that start are kept in `failed_start_<n>/`.
+  Any other failure ends the run at once.
 
 The shuttle's geometry comes entirely from its MCP history. Its final native
 hinge limits and blade flips are applied during preparation; hardware roles and
